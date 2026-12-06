@@ -1,8 +1,8 @@
 import os, time, requests, ccxt
 from datetime import datetime
 
-TOKEN = os.getenv("9140143575:AAEdKz-ezIRXaFUj1JCy-MMesYpRgafhiMU")
-CHAT_ID = os.getenv("8641210829")
+TOKEN = os.getenv("TELEGRAM_TOKEN")
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
 def send(msg):
     try:
