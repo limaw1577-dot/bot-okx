@@ -1,59 +1,108 @@
-import os, time, requests, ccxt
+import requests
+import time
+import os
 from datetime import datetime
 
-TOKEN = os.getenv("TELEGRAM_TOKEN")
-CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+# --- CONFIGURAÇÃO - PEGA DO RENDER ---
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+CHAT_ID = os.getenv("CHAT_ID")
 
-def send(msg):
+def enviar_telegram(mensagem):
     try:
-        requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-        json={"chat_id": CHAT_ID, "text": msg}, timeout=10)
-    except: pass
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+        requests.post(url, json={"chat_id": CHAT_ID, "text": mensagem}, timeout=10)
+    except Exception as e:
+        print(f"Erro Telegram: {e}", flush=True)
 
-def sma(prices, n):
-    return sum(prices[-n:])/n
+def get_moedas():
+    # Pega todas as moedas de futuros USDT da Binance
+    url = "https://fapi.binance.com/fapi/v1/ticker/24hr"
+    resp = requests.get(url, timeout=15)
+    dados = resp.json()
+    moedas = []
+    for d in dados:
+        symbol = d['symbol']
+        if symbol.endswith("USDT"):
+            # Filtra só moedas com volume bom
+            if float(d['quoteVolume']) > 5000000:
+                moedas.append(symbol)
+    return moedas[:250]
 
-def main():
-    ex = ccxt.binance({'enableRateLimit': True})
-    send("✅ Bot LIGADO - ROMPIMENTO FORTE 10x - LONG + SHORT")
-    markets = ex.load_markets()
-    symbols = [s for s in markets if s.endswith('/USDT:USDT')][:350]
-    ja_enviado = {}
+def analisar_moeda(symbol):
+    # Pega últimos 50 candles de 15min
+    url = f"https://fapi.binance.com/fapi/v1/klines?symbol={symbol}&interval=15m&limit=50"
+    resp = requests.get(url, timeout=10)
+    klines = resp.json()
+    if len(klines) < 50:
+        return None
 
-    while True:
-        try:
-            for sym in symbols:
-                try:
-                    ohlcv = ex.fetch_ohlcv(sym, '5m', limit=100)
-                    closes = [c[4] for c in ohlcv]
-                    vols = [c[5] for c in ohlcv]
-                    price = closes[-1]
-                    ma21 = sma(closes, 21)
-                    ma50 = sma(closes, 50)
-                    diff_medias = abs(ma21 - ma50) / ma50 * 100
-                    max_20 = max(closes[-21:-1])
-                    min_20 = min(closes[-21:-1])
-                    range_acum = (max_20 - min_20) / min_20 * 100
-                    avg_vol = sum(vols[-20:-1])/19
-                    vol_mult = vols[-1]/avg_vol if avg_vol>0 else 0
-                    agora = time.time()
-                    if sym in ja_enviado and agora - ja_enviado[sym] < 3*3600:
-                        continue
+    # Preços de fechamento e volumes
+    fechamentos = [float(k[4]) for k in klines]
+    volumes = [float(k[5]) for k in klines]
 
-                    if diff_medias < 3.0 and range_acum < 10 and price > max_20 and vol_mult >= 2.0:
-                        ja_enviado[sym] = agora
-                        send(f"🚨 ROMPIMENTO FORTE AGORA - LONG\n{sym}\n\n🔥 ROMPEU AGORA! Vol {vol_mult:.1f}x\nEntrar AGORA: {price:.4f}\n⚡ Alavancagem: 10x\nStop: {price*0.97:.4f} (-3% = -30% com 10x)\nAlvo 1: {price*1.08:.4f} (+8% = +80% com 10x)\nAlvo 2: {price*1.20:.4f} (+20% = +200% com 10x)\nAlvo 3: {price*1.50:.4f} (+50% = +500% com 10x)\nHora: {datetime.now().strftime('%H:%M:%S')}")
+    # Últimas 20 velas = consolidação
+    consolidacao = fechamentos[-21:-1]
+    preco_atual = fechamentos[-1]
+    vela_atual_volume = volumes[-1]
+    media_volume = sum(volumes[-21:-1]) / 20
 
-                    if diff_medias < 3.0 and range_acum < 10 and price < min_20 and vol_mult >= 2.0:
-                        ja_enviado[sym] = agora
-                        send(f"🚨 ROMPIMENTO FORTE AGORA - SHORT\n{sym}\n\n🔻 ROMPEU PRA BAIXO AGORA! Vol {vol_mult:.1f}x\nEntrar SHORT AGORA: {price:.4f}\n⚡ Alavancagem: 10x\nStop: {price*1.03:.4f} (+3% = -30% com 10x)\nAlvo 1: {price*0.92:.4f} (-8% = +80% com 10x)\nAlvo 2: {price*0.80:.4f} (-20% = +200% com 10x)\nAlvo 3: {price*0.50:.4f} (-50% = +500% com 10x)\nHora: {datetime.now().strftime('%H:%M:%S')}")
-                    time.sleep(0.1)
-                except: continue
-            print(f"Varredura {datetime.now().strftime('%H:%M:%S')}", flush=True)
-            time.sleep(20)
-        except Exception as e:
-            print(f"Erro: {e}", flush=True)
-            time.sleep(10)
+    max_consol = max(consolidacao)
+    min_consol = min(consolidacao)
 
-if __name__ == "__main__":
-    main()
+    # 1. Range da consolidação tem que ser pequeno < 10%
+    range_pct = (max_consol - min_consol) / min_consol * 100
+    if range_pct > 10:
+        return None
+
+    # 2. Preço tem que estar perto do topo ou fundo < 3%
+    dist_topo = abs(preco_atual - max_consol) / max_consol * 100
+    dist_fundo = abs(preco_atual - min_consol) / min_consol * 100
+
+    # 3. Volume tem que ser 2x maior que a média
+    if vela_atual_volume < media_volume * 2:
+        return None
+
+    # ROMPIMENTO PRA CIMA - LONG
+    if preco_atual > max_consol and dist_topo < 3:
+        return ("LONG", preco_atual, range_pct, vela_atual_volume / media_volume)
+
+    # ROMPIMENTO PRA BAIXO - SHORT
+    if preco_atual < min_consol and dist_fundo < 3:
+        return ("SHORT", preco_atual, range_pct, vela_atual_volume / media_volume)
+
+    return None
+
+# --- INICIO DO BOT ---
+print("Bot iniciado!", flush=True)
+enviar_telegram("✅ Bot LIGADO - ROMPIMENTO FORTE 10x - LONG + SHORT")
+
+contador = 0
+while True:
+    contador += 1
+    agora = datetime.now().strftime("%H:%M:%S")
+    print(f"🔍 Varredura {contador} - {agora} - analisando moedas...", flush=True)
+
+    try:
+        moedas = get_moedas()
+        print(f"   Encontradas {len(moedas)} moedas para analisar", flush=True)
+        achou = 0
+
+        for symbol in moedas:
+            try:
+                resultado = analisar_moeda(symbol)
+                if resultado:
+                    lado, preco, range_pct, vol_x = resultado
+                    achou += 1
+                    emoji = "🟢" if lado == "LONG" else "🔴"
+                    msg = f"🚨 ROMPIMENTO FORTE AGORA - {lado} {emoji}\n\nMoeda: {symbol}\nPreço: {preco}\nRange consolidação: {range_pct:.2f}%\nVolume: {vol_x:.1f}x a média\n\nEstratégia 10x - Gerencie o risco!"
+                    print(f"   🚨 SINAL: {symbol} {lado} - {preco}", flush=True)
+                    enviar_telegram(msg)
+            except Exception as e:
+                continue
+
+        print(f"✅ Varredura {contador} finalizada - {achou} sinais encontrados", flush=True)
+
+    except Exception as e:
+        print(f"❌ Erro na varredura {contador}: {e}", flush=True)
+
+    time.sleep(60)
