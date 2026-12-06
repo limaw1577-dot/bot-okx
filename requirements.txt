@@ -2,6 +2,8 @@
 ccxt
 pandas
 numpy
-pandas-ta-openbb==0.4.71b0
+pandas-ta-openbb
 python-dotenv
 requests
+aiohttp
+websocket-client
