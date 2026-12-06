@@ -1,6 +1,1 @@
-setuptools==68.2.2
-wheel
-ccxt
-numpy==1.24.4
-pandas==1.5.3
-numba==0.57.1
+sed -i 's/pandas_ta==.*/pandas_ta==0.3.14b0/' requirements.txt && pip install --upgrade pip setuptools wheel && pip install --no-build-isolation -r requirements.txt
