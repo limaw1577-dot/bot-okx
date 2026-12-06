@@ -1,6 +1,7 @@
+
 ccxt
 pandas
 numpy
-pandas_ta==0.3.14b0
+pandas-ta-openbb==0.4.71b0
 python-dotenv
 requests
