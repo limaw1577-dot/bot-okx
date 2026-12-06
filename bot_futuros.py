@@ -1,65 +1,79 @@
-import ccxt
-import time
 import os
+import time
+import ccxt
 import pandas as pd
 import pandas_ta as ta
 
-SYMBOL = 'BTC/USDT:USDT'
-TIMEFRAME = '15m'
-LEVERAGE = 5
-VALOR_POR_OPERACAO = 20
-STOP_LOSS_PCT = 0.01
-TAKE_PROFIT_PCT = 0.02
+# --- SERVIDOR WEB PRO RENDER NÃO MATAR O BOT ---
+from flask import Flask
+import threading
+app = Flask(__name__)
 
-API_KEY = os.getenv('OKX_API_KEY')
-API_SECRET = os.getenv('OKX_API_SECRET')
-API_PASSWORD = os.getenv('OKX_API_PASSWORD')
+@app.route('/')
+def home():
+    return "Bot OKX online!"
+
+def run_web():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+
+threading.Thread(target=run_web, daemon=True).start()
+# --- FIM DO SERVIDOR WEB ---
+
+# --- CONFIGURAÇÕES ---
+API_KEY = os.environ.get("OKX_API_KEY")
+API_SECRET = os.environ.get("OKX_API_SECRET")
+API_PASSPHRASE = os.environ.get("OKX_API_PASSPHRASE")
+
+SYMBOL = "BTC/USDT:USDT"
+TIMEFRAME = "15m"
+VALOR_ORDEM = 10  # valor em USDT por operação
+ALAVANCAGEM = 10
 
 exchange = ccxt.okx({
     'apiKey': API_KEY,
     'secret': API_SECRET,
-    'password': API_PASSWORD,
+    'password': API_PASSPHRASE,
     'options': {'defaultType': 'swap'},
 })
 
-exchange.set_leverage(LEVERAGE, SYMBOL)
+def buscar_sinal():
+    try:
+        bars = exchange.fetch_ohlcv(SYMBOL, TIMEFRAME, limit=100)
+        df = pd.DataFrame(bars, columns=['time','open','high','low','close','volume'])
+        df['rsi'] = ta.rsi(df['close'], length=14)
+        df['ema9'] = ta.ema(df['close'], length=9)
+        df['ema21'] = ta.ema(df['close'], length=21)
+        last = df.iloc[-1]
+        prev = df.iloc[-2]
+        print(f"Preço: {last['close']} | RSI: {last['rsi']:.2f} | EMA9: {last['ema9']:.2f} | EMA21: {last['ema21']:.2f}", flush=True)
 
-def pegar_sinal():
-    candles = exchange.fetch_ohlcv(SYMBOL, TIMEFRAME, limit=100)
-    df = pd.DataFrame(candles, columns=['time','open','high','low','close','volume'])
-    df['ema9'] = ta.ema(df['close'], length=9)
-    df['ema21'] = ta.ema(df['close'], length=21)
-    ultima = df.iloc[-1]
-    anterior = df.iloc[-2]
-    if anterior['ema9'] < anterior['ema21'] and ultima['ema9'] > ultima['ema21']:
-        return 'buy'
-    if anterior['ema9'] > anterior['ema21'] and ultima['ema9'] < ultima['ema21']:
-        return 'sell'
-    return None
+        if last['ema9'] > last['ema21'] and prev['ema9'] <= prev['ema21'] and last['rsi'] < 70:
+            return 'buy'
+        if last['ema9'] < last['ema21'] and prev['ema9'] >= prev['ema21'] and last['rsi'] > 30:
+            return 'sell'
+        return None
+    except Exception as e:
+        print(f"Erro buscar sinal: {e}", flush=True)
+        return None
 
-def executar():
-    print("Bot iniciado...")
-    while True:
+def executar_ordem(lado):
+    try:
+        exchange.set_leverage(ALAVANCAGEM, SYMBOL)
+        qtd = VALOR_ORDEM / exchange.fetch_ticker(SYMBOL)['last']
+        # Fecha posição contrária antes
         try:
-            sinal = pegar_sinal()
-            posicoes = exchange.fetch_positions([SYMBOL])
-            tem_posicao = any(float(p['contracts']) > 0 for p in posicoes)
-            if sinal and not tem_posicao:
-                print(f"Sinal: {sinal}")
-                preco = exchange.fetch_ticker(SYMBOL)['last']
-                quantidade = VALOR_POR_OPERACAO / preco * LEVERAGE
-                ordem = exchange.create_market_order(SYMBOL, sinal, quantidade)
-                print(f"Ordem aberta: {ordem['id']}")
-                sl = preco * (1 - STOP_LOSS_PCT) if sinal == 'buy' else preco * (1 + STOP_LOSS_PCT)
-                tp = preco * (1 + TAKE_PROFIT_PCT) if sinal == 'buy' else preco * (1 - TAKE_PROFIT_PCT)
-                lado_saida = 'sell' if sinal == 'buy' else 'buy'
-                exchange.create_order(SYMBOL, 'stop', lado_saida, quantidade, None, {'stopPrice': sl})
-                exchange.create_order(SYMBOL, 'limit', lado_saida, quantidade, tp)
-                print(f"SL: {sl} | TP: {tp}")
-            time.sleep(60)
+            exchange.create_market_order(SYMBOL, 'buy' if lado == 'buy' else 'sell', qtd)
+            print(f"ORDEM {lado.upper()} executada! Qtd: {qtd}", flush=True)
         except Exception as e:
-            print(f"Erro: {e}")
-            time.sleep(60)
+            print(f"Erro ordem: {e}", flush=True)
+    except Exception as e:
+        print(f"Erro executar: {e}", flush=True)
 
-if __name__ == '__main__':
-    executar()
+print("Bot iniciado!", flush=True)
+while True:
+    sinal = buscar_sinal()
+    if sinal:
+        print(f"SINAL: {sinal}", flush=True)
+        executar_ordem(sinal)
+    time.sleep(60)
