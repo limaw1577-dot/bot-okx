@@ -1,58 +1,79 @@
-import requests, time, threading, os
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+import time
+import requests
+import telebot
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-# --- PORTA FALSA PRO RENDER NÃO RECLAMAR ---
-def manter_vivo():
-    port = int(os.environ.get("PORT", 10000))
-    class H(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
-        def log_message(self, *a): pass
-    HTTPServer(("0.0.0.0", port), H).serve_forever()
-threading.Thread(target=manter_vivo, daemon=True).start()
+TOKEN = os.environ.get("TOKEN")
+CHAT_ID = os.environ.get("CHAT_ID")
 
-# --- CONFIG ---
-TOKEN = "8417015883:AAGP2j0K5r8eX4V4K0XzQ1Y2Z3A4B5C6D7E8"
-CHAT_ID = "7737309290"
-# Troque o TOKEN e CHAT_ID acima pelos seus se forem diferentes
+bot = telebot.TeleBot(TOKEN)
 
-def enviar(msg):
+# Anti-spam: só manda 1 sinal a cada 10 minutos
+ultimo_sinal = 0
+INTERVALO = 600
+
+def buscar_moedas():
     try:
-        requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-                      json={"chat_id": CHAT_ID, "text": msg}, timeout=10)
+        url = "https://api.binance.com/api/v3/ticker/24hr"
+        r = requests.get(url, timeout=10)
+        dados = r.json()
+        lista = []
+        for m in dados:
+            s = m['symbol']
+            if s.endswith("USDT") and "UP" not in s and "DOWN" not in s:
+                variacao = float(m['priceChangePercent'])
+                lista.append((s, variacao, float(m['lastPrice'])))
+        lista.sort(key=lambda x: abs(x[1]), reverse=True)
+        return lista[:5]
+    except Exception as e:
+        print("Erro Binance:", e)
+        return []
+
+def enviar_sinal():
+    global ultimo_sinal
+    agora = time.time()
+    if agora - ultimo_sinal < INTERVALO:
+        return
+    ultimo_sinal = agora
+
+    moedas = buscar_moedas()
+    if not moedas:
+        return
+
+    msg = "🚀 *SINAL FUTUROS - BINANCE*\n\n"
+    for simbolo, var, preco in moedas:
+        direcao = "🟢 LONG" if var > 0 else "🔴 SHORT"
+        msg += f"{direcao} *{simbolo}*\nPreço: `{preco}`\nVariação 24h: `{var:.2f}%`\n\n"
+
+    msg += "⚠️ Gestão de risco: use stop loss\n⏰ Próximo sinal em 10 min"
+
+    try:
+        bot.send_message(CHAT_ID, msg, parse_mode="Markdown")
+        print("Sinal enviado")
     except Exception as e:
         print("Erro Telegram:", e)
 
-enviar("✅ Bot LIGADO - ROMPIMENTO FORTE 10x")
-print("Bot ligado")
+@bot.message_handler(commands=['start'])
+def start(message):
+    bot.reply_to(message, "🤖 Bot online! Vou mandar sinal a cada 10 min.")
 
-contador = 0
+@bot.message_handler(commands=['sinal'])
+def sinal_agora(message):
+    global ultimo_sinal
+    ultimo_sinal = 0
+    enviar_sinal()
+    bot.reply_to(message, "✅ Sinal enviado!")
+
+@bot.message_handler(commands=['status'])
+def status(message):
+    bot.reply_to(message, "✅ Bot rodando normal!")
+
+print("Bot iniciado...")
 while True:
-    contador += 1
-    print(f"🔍 Varredura {contador}...")
     try:
-        r = requests.get("https://www.okx.com/api/v5/market/tickers?instType=SWAP", timeout=15)
-        dados = r.json().get("data", [])
-        if not isinstance(dados, list):
-            dados = []
-
-        for tick in dados:
-            if not isinstance(tick, dict):
-                continue
-            try:
-                simbolo = tick.get("instId", "")
-                if "-USDT-SWAP" not in simbolo:
-                    continue
-                last = float(tick.get("last", 0) or 0)
-                open24 = float(tick.get("open24h", 0) or 0)
-                if last == 0 or open24 == 0:
-                    continue
-                variacao = ((last - open24) / open24) * 100
-                if variacao >= 3.0:
-                    enviar(f"🚀 ROMPIMENTO FORTE 10x\n{simbolo}\nSubiu {variacao:.2f}% em 24h\nPreço: {last}")
-            except:
-                continue
+        enviar_sinal()
+        bot.polling(none_stop=True, timeout=30)
     except Exception as e:
-        print(f"Erro na varredura {contador}: {e}")
-
-    time.sleep(60)
+        print("Erro, reiniciando em 10s:", e)
+        time.sleep(10)
