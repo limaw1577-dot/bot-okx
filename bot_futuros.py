@@ -1,79 +1,52 @@
-import os
-import time
-import ccxt
-import pandas as pd
+import os, time, ccxt, pandas as pd, numpy as np
 import pandas_ta as ta
+from datetime import datetime
 
-# --- SERVIDOR WEB PRO RENDER NÃO MATAR O BOT ---
 from flask import Flask
 import threading
 app = Flask(__name__)
-
 @app.route('/')
 def home():
-    return "Bot OKX online!"
-
+    return "Bot online! 250 moedas Foguete - So sinais"
 def run_web():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
-
 threading.Thread(target=run_web, daemon=True).start()
-# --- FIM DO SERVIDOR WEB ---
 
-# --- CONFIGURAÇÕES ---
-API_KEY = os.environ.get("OKX_API_KEY")
-API_SECRET = os.environ.get("OKX_API_SECRET")
-API_PASSPHRASE = os.environ.get("OKX_API_PASSPHRASE")
+exchange = ccxt.okx({'options': {'defaultType': 'swap'}, 'enableRateLimit': True})
 
-SYMBOL = "BTC/USDT:USDT"
-TIMEFRAME = "15m"
-VALOR_ORDEM = 10  # valor em USDT por operação
-ALAVANCAGEM = 10
-
-exchange = ccxt.okx({
-    'apiKey': API_KEY,
-    'secret': API_SECRET,
-    'password': API_PASSPHRASE,
-    'options': {'defaultType': 'swap'},
-})
-
-def buscar_sinal():
+def analisar(symbol):
     try:
-        bars = exchange.fetch_ohlcv(SYMBOL, TIMEFRAME, limit=100)
+        bars = exchange.fetch_ohlcv(symbol, '1h', limit=100)
         df = pd.DataFrame(bars, columns=['time','open','high','low','close','volume'])
-        df['rsi'] = ta.rsi(df['close'], length=14)
+        if len(df) < 30: return None
+        preco = df['close'].iloc[-1]
+        alta_1h = (preco - df['close'].iloc[-2]) / df['close'].iloc[-2] * 100
+        vol_x = df['volume'].iloc[-1] / df['volume'].iloc[-25:-1].mean()
+        if abs(alta_1h) >= 8 and vol_x >= 5:
+            return f"🚀 FOGUETE {symbol} {'LONG' if alta_1h>0 else 'SHORT'} | {alta_1h:+.1f}% em 1h | Vol {vol_x:.1f}x | Preço {preco}"
         df['ema9'] = ta.ema(df['close'], length=9)
         df['ema21'] = ta.ema(df['close'], length=21)
-        last = df.iloc[-1]
-        prev = df.iloc[-2]
-        print(f"Preço: {last['close']} | RSI: {last['rsi']:.2f} | EMA9: {last['ema9']:.2f} | EMA21: {last['ema21']:.2f}", flush=True)
-
-        if last['ema9'] > last['ema21'] and prev['ema9'] <= prev['ema21'] and last['rsi'] < 70:
-            return 'buy'
-        if last['ema9'] < last['ema21'] and prev['ema9'] >= prev['ema21'] and last['rsi'] > 30:
-            return 'sell'
+        if df['ema9'].iloc[-1] > df['ema21'].iloc[-1] and df['ema9'].iloc[-2] <= df['ema21'].iloc[-2] and vol_x >= 3:
+            return f"📈 TENDENCIA {symbol} LONG | Vol {vol_x:.1f}x | Preço {preco}"
+        if df['ema9'].iloc[-1] < df['ema21'].iloc[-1] and df['ema9'].iloc[-2] >= df['ema21'].iloc[-2] and vol_x >= 3:
+            return f"📉 TENDENCIA {symbol} SHORT | Vol {vol_x:.1f}x | Preço {preco}"
         return None
-    except Exception as e:
-        print(f"Erro buscar sinal: {e}", flush=True)
+    except:
         return None
 
-def executar_ordem(lado):
-    try:
-        exchange.set_leverage(ALAVANCAGEM, SYMBOL)
-        qtd = VALOR_ORDEM / exchange.fetch_ticker(SYMBOL)['last']
-        # Fecha posição contrária antes
-        try:
-            exchange.create_market_order(SYMBOL, 'buy' if lado == 'buy' else 'sell', qtd)
-            print(f"ORDEM {lado.upper()} executada! Qtd: {qtd}", flush=True)
-        except Exception as e:
-            print(f"Erro ordem: {e}", flush=True)
-    except Exception as e:
-        print(f"Erro executar: {e}", flush=True)
-
-print("Bot iniciado!", flush=True)
+print("Bot LIGADO - 250 moedas - So sinais!", flush=True)
 while True:
-    sinal = buscar_sinal()
-    if sinal:
-        print(f"SINAL: {sinal}", flush=True)
-        executar_ordem(sinal)
-    time.sleep(60)
+    try:
+        tickers = exchange.fetch_tickers()
+        simbolos = [s for s in tickers if '/USDT:USDT' in s]
+        simbolos = sorted(simbolos, key=lambda s: tickers[s].get('quoteVolume', 0), reverse=True)[:250]
+        print(f"\n--- {datetime.now().strftime('%H:%M:%S')} | Analisando {len(simbolos)} moedas ---", flush=True)
+        for symbol in simbolos:
+            sinal = analisar(symbol)
+            if sinal:
+                print(sinal, flush=True)
+    except Exception as e:
+        print(f"Erro: {e}", flush=True)
+    print("Dormindo 15 min...", flush=True)
+    time.sleep(900)
