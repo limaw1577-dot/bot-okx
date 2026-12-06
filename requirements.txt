@@ -1,10 +1,1 @@
-
-ccxt
-pandas
-numpy
-pandas-ta-openbb
-python-dotenv
 requests
-aiohttp
-websocket-client
-flask
