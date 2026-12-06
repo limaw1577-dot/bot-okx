@@ -1,1 +1,6 @@
-sed -i 's/pandas_ta==.*/pandas_ta==0.3.14b0/' requirements.txt && pip install --upgrade pip setuptools wheel && pip install --no-build-isolation -r requirements.txt
+ccxt
+pandas
+numpy
+pandas_ta==0.3.14b0
+python-dotenv
+requests
