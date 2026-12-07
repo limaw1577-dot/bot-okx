@@ -1,5 +1,5 @@
 # BOT V3 - PEGA O INICIO DA TENDENCIA - OKX
-# Foco: Acumulacao + Rompimento + Cruzamento MA21/MA50
+# Com site falso pra Render nao dar Timed Out
 
 import requests
 import time
@@ -7,14 +7,27 @@ import pandas as pd
 import numpy as np
 from datetime import datetime
 import os
+import threading
+
+# ===== SITE FALSO PRO RENDER NAO DERRUBAR =====
+from flask import Flask
+app = Flask(__name__)
+@app.route('/')
+def home():
+    return "BOT V3 LIGADO - PEGA O INICIO DA TENDENCIA"
+def run_web():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+threading.Thread(target=run_web, daemon=True).start()
+# ===============================================
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 OKX_URL = "https://www.okx.com/api/v5"
-MIN_VOLUME_24H = 3_000_000  # Baixei de 5M pra 3M pra pegar mais cedo
-VOLUME_SPIKE = 1.8  # Antes era 3x, agora 1.8x = entra mais cedo
-ADX_MIN = 20  # Antes era 25, agora 20
+MIN_VOLUME_24H = 3_000_000
+VOLUME_SPIKE = 1.8
+ADX_MIN = 20
 MAX_SINAIS_POR_DIA = 3
 COOLDOWN_HORAS = 4
 
@@ -99,19 +112,16 @@ def analisar(ticker):
     if vol_mult < VOLUME_SPIKE:
         return None
 
-    # Maxima das ultimas 24h (sem a vela atual)
     max_24h = df['h'].iloc[-25:-1].max()
     min_24h = df['l'].iloc[-25:-1].min()
 
     direcao = None
     motivo_extra = ""
-    # LONG - INICIO DE ALTA: Cruzou agora OU acabou de romper maxima
     if (ma21_prev <= ma50_prev and ma21 > ma50) or (preco > max_24h and ma21 > ma50):
         direcao = "LONG"
         if ma21_prev <= ma50_prev:
             motivo_extra = "✅ MA21 cruzou pra cima da MA50\n"
         motivo_extra += "✅ Rompeu máxima de 24h\n✅ Saiu da acumulação"
-    # SHORT - INICIO DE QUEDA
     elif (ma21_prev >= ma50_prev and ma21 < ma50) or (preco < min_24h and ma21 < ma50):
         direcao = "SHORT"
         if ma21_prev >= ma50_prev:
