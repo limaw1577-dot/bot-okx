@@ -25,7 +25,7 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 OKX_URL = "https://www.okx.com/api/v5"
-MIN_VOLUME_24H = 3_000_000
+MIN_VOLUME_24H = 50_000_000
 VOLUME_SPIKE = 1.8
 ADX_MIN = 20
 MAX_SINAIS_POR_DIA = 8
@@ -210,8 +210,10 @@ def main():
                     ultimo_sinal[sinal["moeda"]] = time.time()
                     sinais_hoje += 1
                     print(f"✅ SINAL: {sinal['moeda']} {sinal['direcao']}")
-                    time.sleep(5)
+                    time.sleep(5) 
+                 break 
 
+        
             print("⏳ Aguardando 15 min...")
             time.sleep(900)
         except Exception as e:
