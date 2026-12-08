@@ -210,9 +210,8 @@ def main():
                     ultimo_sinal[sinal["moeda"]] = time.time()
                     sinais_hoje += 1
                     print(f"✅ SINAL: {sinal['moeda']} {sinal['direcao']}")
-                    time.sleep(5) 
-                 break 
-
+                    time.sleep(5)    
+                    break 
         
             print("⏳ Aguardando 15 min...")
             time.sleep(900)
