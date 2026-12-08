@@ -28,8 +28,8 @@ OKX_URL = "https://www.okx.com/api/v5"
 MIN_VOLUME_24H = 3_000_000
 VOLUME_SPIKE = 1.8
 ADX_MIN = 20
-MAX_SINAIS_POR_DIA = 3
-COOLDOWN_HORAS = 4
+MAX_SINAIS_POR_DIA = 8
+COOLDOWN_HORAS = 2
 
 sinais_hoje = 0
 ultimo_sinal = {}
