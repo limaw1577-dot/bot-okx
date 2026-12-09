@@ -203,9 +203,9 @@ def main():
         try:
             agora = datetime.now(timezone(timedelta(hours=-3)))
             if agora.hour < HORA_INICIO or agora.hour >= HORA_FIM:
-            print(f"Fora do horario {agora.hour}h, dormindo...")
-            time.sleep(600)
-            continue
+                print(f"Fora do horario {agora.hour}h, dormindo...")
+                time.sleep(600)
+                continue
             if datetime.now().day != dia_atual:
                 dia_atual = datetime.now().day
                 sinais_hoje = 0
