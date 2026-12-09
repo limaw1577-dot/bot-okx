@@ -29,16 +29,10 @@ MIN_VOLUME_24H = 50_000_000
 VOLUME_SPIKE = 1.8
 ADX_MIN = 20
 MAX_SINAIS_POR_DIA = 15
-COOLDOWN_HORAS = 2
-    # --- TRAVA NOVA ---
-    if adx > ADX_MAX:
-        return None
-    if preco > ma21 * MAX_DIST_EMA20:
-        return None
-    minima_24h = df['l'].iloc[-96:].min()
-    if preco > minima_24h * MAX_DIST_MINIMA_24H:
-        return None
-
+COOLDOWN_HORAS =
+MAX_DIST_MINIMA_24H = 1.05
+MAX_DIST_EMA20 = 1.02
+ADX_MAX = 40
 sinais_hoje = 0
 ultimo_sinal = {}
 dia_atual = datetime.now().day
