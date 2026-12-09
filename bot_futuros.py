@@ -33,6 +33,8 @@ COOLDOWN_HORAS = 2
 MAX_DIST_MINIMA_24H = 1.05
 MAX_DIST_EMA20 = 1.02
 ADX_MAX = 40
+HORA_INICIO = 7
+HORA_FIM = 19
 sinais_hoje = 0
 ultimo_sinal = {}
 dia_atual = datetime.now().day
@@ -69,7 +71,7 @@ def get_candles(inst_id, limit=100):
 def calc_adx(df, period=14):
     df = df.copy()
     df['tr'] = np.maximum(df['h']-df['l'], np.maximum(abs(df['h']-df['c'].shift(1)), abs(df['l']-df['c'].shift(1))))
-    df['plus_dm'] = np.where((df['h']-df['h'].shift(1)) > (df['l'].shift(1)-df['l']), np.maximum(df['h']-df['h'].shift(1), 0), 0)
+    df['plus_dm'] = np.where((df['h']-df['h'].shift(1)) > (df['l'].shift(1)-df['l']), np9.maximum(df['h']-df['h'].shift(1), 0), 0)
     df['minus_dm'] = np.where((df['l'].shift(1)-df['l']) > (df['h']-df['h'].shift(1)), np.maximum(df['l'].shift(1)-df['l'], 0), 0)
     tr_smooth = df['tr'].rolling(period).sum()
     plus_smooth = df['plus_dm'].rolling(period).sum()
@@ -199,6 +201,11 @@ def main():
 
     while True:
         try:
+            agora = datetime.now(timezone(timedelta(hours=-3)))
+            if agora.hour < HORA_INICIO or agora.hour >= HORA_FIM:
+            print(f"Fora do horario {agora.hour}h, dormindo...")
+            time.sleep(600)
+            continue
             if datetime.now().day != dia_atual:
                 dia_atual = datetime.now().day
                 sinais_hoje = 0
