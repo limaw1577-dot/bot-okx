@@ -5,10 +5,10 @@ import requests
 import time
 import pandas as pd
 import numpy as np
-from datetime import datetime
+
 import os
 import threading
-
+from datetime import datetime, timedelta, timezone
 # ===== SITE FALSO PRO RENDER NAO DERRUBAR =====
 from flask import Flask
 app = Flask(__name__)
