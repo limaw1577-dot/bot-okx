@@ -30,6 +30,14 @@ VOLUME_SPIKE = 1.8
 ADX_MIN = 20
 MAX_SINAIS_POR_DIA = 15
 COOLDOWN_HORAS = 2
+    # --- TRAVA NOVA ---
+    if adx > ADX_MAX:
+        return None
+    if preco > ma21 * MAX_DIST_EMA20:
+        return None
+    minima_24h = df['l'].iloc[-96:].min()
+    if preco > minima_24h * MAX_DIST_MINIMA_24H:
+        return None
 
 sinais_hoje = 0
 ultimo_sinal = {}
@@ -105,6 +113,14 @@ def analisar(ticker):
 
     adx = calc_adx(df)
     if adx < ADX_MIN:
+        return None
+            # --- TRAVA NOVA ---
+    if adx > ADX_MAX:
+        return None
+    if preco > ma21 * MAX_DIST_EMA20:
+        return None
+    minima_24h = df['l'].iloc[-96:].min()
+    if preco > minima_24h * MAX_DIST_MINIMA_24H:
         return None
 
     vol_medio = df['vol'].iloc[-21:-1].mean()
