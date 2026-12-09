@@ -198,7 +198,7 @@ def main():
                 continue
 
             tickers = get_tickers()
-            tickers = sorted(tickers, key=lambda x: float(x.get("quoteVolume24h", 0)), reverse=True)[:350]
+            tickers = sorted([t for t in tickers if t.get("instId", "").endswith("-USDT-SWAP") and float(t.get("volCcy24h", 0) or 0) >= 5000000], key=lambda x: float(x.get("volCcy24h", 0) or 0), reverse=True)[:350]
             print(f"[{datetime.now().strftime('%H:%M')}] Analisando {len(tickers)} moedas... Sinais: {sinais_hoje}/3")
 
             for t in tickers:
