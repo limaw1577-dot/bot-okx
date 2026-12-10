@@ -134,7 +134,7 @@ def analisar(ticker):
         if ma21_prev <= ma50_prev:
             motivo_extra = "✅ MA21 cruzou pra cima da MA50\n"
         motivo_extra += "✅ Rompeu máxima de 24h\n✅ Saiu da acumulação"
-       elif (ma21_prev >= ma50_prev and ma21 < ma50) or (preco < min_24h):
+    elif (ma21_prev >= ma50_prev and ma21 < ma50) or (preco < min_24h):
         direcao = "SHORT"
         if ma21_prev >= ma50_prev:
             motivo_extra = "✅ MA21 cruzou pra baixo da MA50\n"
