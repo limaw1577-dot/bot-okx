@@ -227,15 +227,32 @@ def main():
             for t in tickers:
                 if sinais_hoje >= MAX_SINAIS_POR_DIA:
                     break
-                sinal = analisar(t)
+                                sinal = analisar(t)
                 if sinal:
+                    moeda = sinal["moeda"]
+                    agora = time.time()
+                    # 1 - ROMPEU, SÓ AVISA
+                    if moeda not in rompimento_pendente:
+                        rompimento_pendente[moeda] = {"direcao": sinal["direcao"], "nivel": sinal["entrada"], "hora": agora}
+                        enviar_telegram(f"👀 {moeda}/USDT - ROMPEU, AGUARDANDO RETESTE\n\nDirecao: {sinal['direcao']}\nPreco: {sinal['preco']:.4f}\nNivel rompido: {sinal['entrada']:.4f}\n\nNao entra agora. Espera segurar no nivel.")
+                        continue
+                    # 2 - CONFIRMOU?
+                    pend = rompimento_pendente[moeda]
+                    if agora - pend["hora"] > 14400:
+                        del rompimento_pendente[moeda]
+                        continue
+                    confirmou = (pend["direcao"] == "LONG" and sinal["preco"] > pend["nivel"]) or (pend["direcao"] == "SHORT" and sinal["preco"] < pend["nivel"])
+                    if not confirmou:
+                        continue
+                    # CONFIRMOU, MANDA ENTRAR
                     msg = montar_sinal(sinal)
                     enviar_telegram(msg)
-                    ultimo_sinal[sinal["moeda"]] = time.time()
+                    ultimo_sinal[moeda] = agora
                     sinais_hoje += 1
-                    print(f"✅ SINAL: {sinal['moeda']} {sinal['direcao']}")
-                    time.sleep(5)    
-                    break 
+                    print(f"✅ SINAL CONFIRMADO: {moeda} {sinal['direcao']}")
+                    del rompimento_pendente[moeda]
+                    time.sleep(5)
+                    break
         
             print("⏳ Aguardando 15 min...")
             time.sleep(900)
