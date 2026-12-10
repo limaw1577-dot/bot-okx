@@ -49,7 +49,7 @@ def enviar_telegram(msg):
 
 def get_tickers():
     try:
-        r = requests.get(f"{OKX_URL}/market/tickers?instType=SWAP", timeout=15).json()
+        r = requests.get(f"{OK8X_URL}/market/tickers?instType=SWAP", timeout=15).json()
         return r.get("data", [])
     except:
         return []
