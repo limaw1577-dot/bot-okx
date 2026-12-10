@@ -37,6 +37,7 @@ HORA_INICIO = 7
 HORA_FIM = 19
 sinais_hoje = 0
 ultimo_sinal = {}
+rompimento_pendente = {}
 dia_atual = datetime.now().day
 
 def enviar_telegram(msg):
