@@ -49,9 +49,14 @@ def enviar_telegram(msg):
 
 def get_tickers():
     try:
-        r = requests.get(f"{OK8X_URL}/market/tickers?instType=SWAP", timeout=15).json()
-        return r.get("data", [])
-    except:
+        headers = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get(f"{OKX_URL}/market/tickers?instType=SWAP", headers=headers, timeout=20)
+        print(f"OKX tickers status: {r.status_code} len: {len(r.text)}")
+        data = r.json().get("data", [])
+        print(f"OKX tickers retornados: {len(data)}")
+        return data
+    except Exception as e:
+        print(f"ERRO get_tickers: {e}")
         return []
 
 def get_candles(inst_id, limit=100):
