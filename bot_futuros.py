@@ -42,7 +42,7 @@ dia_atual = datetime.now().day
 def enviar_telegram(msg):
     try:
         url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-        requests.post(url, json={"chat_id": CHAT_ID, "text": msg, timeout=10)
+        requests.post(url, json={"chat_id": CHAT_ID, "text": msg} timeout=10)
         print("Telegram enviado!")
     except Exception as e:
         print(f"Erro telegram: {e}")
