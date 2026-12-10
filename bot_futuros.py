@@ -223,7 +223,7 @@ def main():
             for t in tickers:
                 if sinais_hoje >= MAX_SINAIS_POR_DIA:
                     break
-                                sinal = analisar(t)
+                sinal = analisar(t)
                 if sinal:
                     moeda = sinal["moeda"]
                     agora = time.time()
