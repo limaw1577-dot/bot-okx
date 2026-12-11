@@ -43,9 +43,9 @@ threading.Thread(target=keep_alive, daemon=True).start()
 
 TIMEFRAME = '15m'
 INTERVALO = 900
-COOLDOWN_HORAS = 4
-MAX_POR_VARREDURA = 5
-MAX_ATIVOS = 10
+COOLDOWN_HORAS = 6
+MAX_POR_VARREDURA = 2
+MAX_ATIVOS = 2
 ADX_MIN = 18
 ADX_MAX = 45
 RSI_MIN = 30
