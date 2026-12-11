@@ -45,12 +45,11 @@ def keep_alive():
     print(f"Servidor fake ligado na porta {port}", flush=True)
     server.serve_forever()
 
-# Liga o servidor fake em segundo plano
 threading.Thread(target=keep_alive, daemon=True).start()
 
 # ===== CONFIG GERAL =====
 TIMEFRAME = '15m'
-INTERVALO_SEGUNDOS = 900  # 15 minutos
+INTERVALO_SEGUNDOS = 900
 COOLDOWN_HORAS = 1
 
 # ===== FILTRO FOLGADO =====
@@ -280,7 +279,20 @@ def main():
     while True:
         try:
             mercados = exchange.load_markets()
-            moedas = [s for s in mercados if s.endswith(':USDT') and 'SWAP' in s]
+            # CORRIGIDO: na OKX o tipo swap vem em mercados[s]['type'], não no nome
+            moedas = []
+            for s in mercados:
+                try:
+                    info = mercados[s]
+                    if s.endswith(':USDT') and info.get('type') == 'swap':
+                        moedas.append(s)
+                except:
+                    pass
+            # Fallback se type vier vazio: pega tudo que termina com :USDT
+            if len(moedas) == 0:
+                moedas = [s for s in mercados if s.endswith(':USDT')]
+                log(f"Fallback ativado - pegando tudo com :USDT")
+
             estatisticas['varreduras'] += 1
             log(f"=== Varredura #{estatisticas['varreduras']} - {len(moedas)} moedas OKX ===")
             log(f"Sinais ativos agora: {list(sinais_ativos.keys())}")
