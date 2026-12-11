@@ -1,4 +1,4 @@
-# BOT OKX - SEM SPAM - CORRIGIDO
+# BOT OKX - PEGANDO COMEÇO DA TENDÊNCIA + AVISO DE ENTRADA
 import os
 import time
 import ccxt
@@ -45,8 +45,8 @@ INTERVALO = 900
 COOLDOWN_HORAS = 4
 MAX_POR_VARREDURA = 5
 MAX_ATIVOS = 10
-ADX_MIN = 20
-ADX_MAX = 50
+ADX_MIN = 18
+ADX_MAX = 45
 RSI_MIN = 30
 RSI_MAX = 70
 MIN_VOLUME_24H = 1000000
@@ -54,6 +54,7 @@ MIN_VOLUME_24H = 1000000
 exchange = ccxt.okx({'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
 ultimo_sinal = {}
 sinais_ativos = {}
+sinais_pendentes = {}
 estat = {'varreduras': 0, 'enviados': 0}
 
 def calc_adx(df):
@@ -75,9 +76,9 @@ def calc_adx(df):
         dx = (abs(plus_di - minus_di) / (plus_di + minus_di)) * 100
         dx = dx.replace([np.inf, -np.inf], 0).fillna(0)
         adx = dx.rolling(14).mean()
-        return adx.iloc[-1], plus_di.iloc[-1], minus_di.iloc[-1]
+        return adx, plus_di, minus_di
     except:
-        return 0, 0, 0
+        return None, None, None
 
 def calc_rsi(close):
     try:
@@ -103,6 +104,7 @@ def analisar(moeda):
             return None
         df = pd.DataFrame(ohlcv, columns=['time','open','high','low','close','volume'])
         preco = float(df['close'].iloc[-1])
+        preco_ant = float(df['close'].iloc[-2])
         vol_candle = float(df['volume'].iloc[-1])
         vol24 = float(df['volume'].tail(96).sum() * preco)
         vol_media = float(df['volume'].tail(20).mean())
@@ -112,16 +114,26 @@ def analisar(moeda):
             return None
         if vol_ratio < 1.0:
             return None
-        if moeda in sinais_ativos:
+        if moeda in sinais_ativos or moeda in sinais_pendentes:
             return None
         if moeda in ultimo_sinal and (time.time() - ultimo_sinal[moeda]) < COOLDOWN_HORAS * 3600:
             return None
 
         ma21 = float(df['close'].rolling(21).mean().iloc[-1])
+        ma21_ant = float(df['close'].rolling(21).mean().iloc[-2])
         ema20 = calc_ema(df['close'], 20)
         ema50 = calc_ema(df['close'], 50)
-        adx, plus_di, minus_di = calc_adx(df)
         rsi = calc_rsi(df['close'])
+
+        adx_series, plus_series, minus_series = calc_adx(df)
+        if adx_series is None:
+            return None
+        adx = float(adx_series.iloc[-1])
+        adx_ant = float(adx_series.iloc[-2])
+        plus_di = float(plus_series.iloc[-1])
+        minus_di = float(minus_series.iloc[-1])
+        plus_ant = float(plus_series.iloc[-2])
+        minus_ant = float(minus_series.iloc[-2])
 
         ma_bb = df['close'].rolling(20).mean()
         std_bb = df['close'].rolling(20).std()
@@ -137,25 +149,50 @@ def analisar(moeda):
 
         if adx < ADX_MIN or adx > ADX_MAX:
             return None
-        if dist_ema > 1.15 or dist_ema < 0.86:
+        if dist_ema > 1.10 or dist_ema < 0.90:
             return None
-        if dist_min > 1.30:
+        if dist_min > 1.25:
             return None
         if dist_ma21 < 0.2:
             return None
 
-        cima = (plus_di > minus_di) and (ema20 > ema50)
-        baixo = (minus_di > plus_di) and (ema20 < ema50)
-        if plus_di > minus_di + 2:
-            cima = True
-        if minus_di > plus_di + 2:
-            baixo = True
+        # ===== PEGANDO COMEÇO DA TENDÊNCIA =====
+        adx_subindo = adx > adx_ant
+        cruzou_di_cima = plus_ant <= minus_ant and plus_di > minus_di
+        cruzou_di_baixo = minus_ant <= plus_ant and minus_di > plus_di
+        cruzou_ma21_cima = preco_ant <= ma21_ant and preco > ma21
+        cruzou_ma21_baixo = preco_ant >= ma21_ant and preco < ma21
+        cruzou_ema = abs(ema20 - ema50) / ema50 * 100 < 1.0
+
+        eh_inicio = False
+        motivo_inicio = ""
+        if adx_subindo and adx < 30:
+            eh_inicio = True
+            motivo_inicio = "ADX subindo no começo"
+        if cruzou_di_cima or cruzou_di_baixo:
+            eh_inicio = True
+            motivo_inicio = "Cruzamento de DI agora"
+        if cruzou_ma21_cima or cruzou_ma21_baixo:
+            eh_inicio = True
+            motivo_inicio = "Acabou de cruzar MA21"
+        if cruzou_ema and adx_subindo:
+            eh_inicio = True
+            motivo_inicio = "EMA20/50 coladas + ADX subindo"
+
+        if not eh_inicio:
+            return None
+
+        cima = (plus_di > minus_di) and (ema20 >= ema50 or cruzou_di_cima or cruzou_ma21_cima)
+        baixo = (minus_di > plus_di) and (ema20 <= ema50 or cruzou_di_baixo or cruzou_ma21_baixo)
 
         score = float(adx) + (float(vol_ratio) * 5)
+        if adx < 30 and adx_subindo:
+            score += 10
 
         dados = {}
         dados['preco'] = preco
         dados['adx'] = round(float(adx), 1)
+        dados['adx_ant'] = round(float(adx_ant), 1)
         dados['rsi'] = round(float(rsi), 1)
         dados['ma21'] = round(ma21, 6)
         dados['ema20'] = round(float(ema20), 6)
@@ -168,19 +205,59 @@ def analisar(moeda):
         dados['upper'] = round(float(upper_bb), 6)
         dados['lower'] = round(float(lower_bb), 6)
         dados['score'] = round(float(score), 1)
+        dados['motivo_inicio'] = motivo_inicio
 
         if cima and preco > ma21 and rsi < RSI_MAX and preco < upper_bb * 1.02:
             dados['lado'] = 'LONG'
             return dados
-
         if baixo and preco < ma21 and rsi > RSI_MIN and preco > lower_bb * 0.98:
             dados['lado'] = 'SHORT'
             return dados
-
         return None
     except Exception as e:
         print(f"Erro {moeda}: {e}")
         return None
+
+def verificar_reteste(moeda):
+    if moeda not in sinais_pendentes:
+        return
+    try:
+        ohlcv = exchange.fetch_ohlcv(moeda, TIMEFRAME, limit=30)
+        df = pd.DataFrame(ohlcv, columns=['time','open','high','low','close','volume'])
+        preco = float(df['close'].iloc[-1])
+        low = float(df['low'].iloc[-1])
+        high = float(df['high'].iloc[-1])
+        ma21 = float(df['close'].rolling(21).mean().iloc[-1])
+        ema20 = calc_ema(df['close'], 20)
+        pend = sinais_pendentes[moeda]
+        lado = pend['lado']
+        zona = (ma21 + ema20) / 2
+        dist_zona = abs(preco - zona) / zona * 100
+
+        tocou = False
+        if lado == 'LONG':
+            if low <= zona * 1.005 and preco > zona:
+                tocou = True
+            if dist_zona < 0.3 and preco > zona:
+                tocou = True
+        else:
+            if high >= zona * 0.995 and preco < zona:
+                tocou = True
+            if dist_zona < 0.3 and preco < zona:
+                tocou = True
+
+        if tocou:
+            nome = limpar(moeda)
+            enviar(f"✅ *ENTRE AGORA {lado} {nome}*\n\nPreço fez reteste!\nPreço agora: `{preco}`\nZona de entrada (MA21/EMA20): `{round(zona,6)}`\nSinal original: `{pend['preco']}`\nADX: `{pend['adx']}` | RSI: `{pend['rsi']}`\n\nÉ o começo da tendência, entra com gestão.")
+            log(f"ENTRADA {lado} {moeda} {preco}")
+            sinais_ativos[moeda] = {'lado': lado, 'preco': preco}
+            del sinais_pendentes[moeda]
+
+        if time.time() - pend['hora'] > 4 * 3600:
+            log(f"Pendente expirado {moeda}")
+            del sinais_pendentes[moeda]
+    except Exception as e:
+        print(f"Erro reteste {moeda}: {e}")
 
 def verificar_saida(moeda):
     if moeda not in sinais_ativos:
@@ -192,7 +269,10 @@ def verificar_saida(moeda):
         ma21 = float(df['close'].rolling(21).mean().iloc[-1])
         ema20 = calc_ema(df['close'], 20)
         ema50 = calc_ema(df['close'], 50)
-        adx, plus_di, minus_di = calc_adx(df)
+        adx_series, plus_series, minus_series = calc_adx(df)
+        adx = float(adx_series.iloc[-1])
+        plus_di = float(plus_series.iloc[-1])
+        minus_di = float(minus_series.iloc[-1])
         ativo = sinais_ativos[moeda]
         entrada = ativo['preco']
         if ativo['lado'] == 'LONG':
@@ -227,8 +307,8 @@ def verificar_saida(moeda):
         print(f"Erro saida {moeda}: {e}")
 
 def main():
-    enviar("🤖 *Bot ligado - OKX SEM SPAM*\n\nMax 5 por varredura | Cooldown 4h | ADX 20+")
-    log("Bot iniciado")
+    enviar("🤖 *Bot ligado - COMEÇO DA TENDÊNCIA*\n\nMax 5 por varredura | Cooldown 4h\nAgora avisa: SINAL + ENTRE AGORA + SAIA")
+    log("Bot iniciado - Começo tendencia")
     while True:
         try:
             mercados = exchange.load_markets()
@@ -241,13 +321,17 @@ def main():
 
             estat['varreduras'] += 1
             log(f"=== Varredura #{estat['varreduras']} - {len(moedas)} moedas ===")
+            log(f"Pendentes: {list(sinais_pendentes.keys())} | Ativos: {list(sinais_ativos.keys())}")
 
+            for m in list(sinais_pendentes.keys()):
+                verificar_reteste(m)
+                time.sleep(0.5)
             for m in list(sinais_ativos.keys()):
                 verificar_saida(m)
                 time.sleep(0.5)
 
-            if len(sinais_ativos) >= MAX_ATIVOS:
-                log("Muitos ativos, pulando")
+            if len(sinais_ativos) + len(sinais_pendentes) >= MAX_ATIVOS:
+                log("Muitos ativos/pendentes, pulando")
                 time.sleep(INTERVALO)
                 continue
 
@@ -260,29 +344,27 @@ def main():
 
             candidatos.sort(key=lambda x: x['score'], reverse=True)
             top = candidatos[:MAX_POR_VARREDURA]
-            log(f"Candidatos: {len(candidatos)} | Enviando: {len(top)}")
+            log(f"Candidatos inicio tendencia: {len(candidatos)} | Enviando: {len(top)}")
 
             for res in top:
                 moeda = res['moeda']
                 lado = res['lado']
                 preco = res['preco']
                 ultimo_sinal[moeda] = time.time()
-                sinais_ativos[moeda] = {'lado': lado, 'preco': preco}
+                sinais_pendentes[moeda] = {'lado': lado, 'preco': preco, 'adx': res['adx'], 'rsi': res['rsi'], 'hora': time.time()}
                 estat['enviados'] += 1
                 emoji = "🟢" if lado == "LONG" else "🔴"
                 nome = limpar(moeda)
-                msg = f"{emoji} *NOVO SINAL {lado} {nome}*\n\n"
+                msg = f"{emoji} *NOVO SINAL {lado} {nome} - COMEÇO DE TENDÊNCIA*\n\n"
+                msg += f"Motivo: {res['motivo_inicio']}\n"
                 msg += f"Preço: `{preco}`\n"
-                msg += f"ADX: `{res['adx']}` | RSI: `{res['rsi']}` | Score: `{res['score']}`\n"
+                msg += f"ADX: `{res['adx']}` (antes `{res['adx_ant']}`) subindo | RSI: `{res['rsi']}`\n"
                 msg += f"MA21: `{res['ma21']}`\n"
                 msg += f"EMA20: `{res['ema20']}` | EMA50: `{res['ema50']}`\n"
-                msg += f"Vol 24h: `${res['vol24']:,}` | Vol Ratio: `{res['vol_ratio']}x`\n"
-                msg += f"Variação 24h: `{res['variacao']}%`\n"
-                msg += f"Mín: `{res['minima']}` | Máx: `{res['maxima']}`\n"
-                msg += f"Bollinger: `{res['lower']} - {res['upper']}`\n\n"
-                msg += "⏳ *AGUARDANDO RETESTE*\nEntrada no reteste da MA21 / EMA20"
+                msg += f"Vol 24h: `${res['vol24']:,}` | Vol Ratio: `{res['vol_ratio']}x`\n\n"
+                msg += "⏳ *AGUARDANDO RETESTE*\nVou te avisar quando der pra ENTRAR."
                 enviar(msg)
-                log(f"SINAL {lado} {moeda} {preco}")
+                log(f"SINAL {lado} {moeda} {preco} {res['motivo_inicio']}")
                 time.sleep(1)
 
             log("Esperando 15 min...")
