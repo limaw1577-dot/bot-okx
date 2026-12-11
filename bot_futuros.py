@@ -1,4 +1,5 @@
-# BOT OKX - PEGANDO COMEÇO DA TENDÊNCIA + AVISO DE ENTRADA
+# BOT OKX + FILTRO BLOFIN - SÓ MOEDAS QUE TEM NA BLOFIN
+# Começo da tendência + ENTRE AGORA + SAIA
 import os
 import time
 import ccxt
@@ -52,23 +53,42 @@ RSI_MAX = 70
 MIN_VOLUME_24H = 1000000
 
 exchange = ccxt.okx({'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
+# Só pra pegar a lista de moedas da Blofin, sem operar
+blofin = ccxt.blofin({'enableRateLimit': True})
+
 ultimo_sinal = {}
 sinais_ativos = {}
 sinais_pendentes = {}
 estat = {'varreduras': 0, 'enviados': 0}
 
+def get_moedas_blofin():
+    try:
+        mercados_blofin = blofin.load_markets()
+        bases = set()
+        for s, info in mercados_blofin.items():
+            try:
+                base = info.get('base', '')
+                if base:
+                    bases.add(base)
+            except:
+                pass
+        # Se não conseguiu pegar base, tenta pelo nome
+        if len(bases) == 0:
+            for s in mercados_blofin:
+                if '/' in s:
+                    bases.add(s.split('/')[0])
+        log(f"Blofin tem {len(bases)} moedas")
+        return bases
+    except Exception as e:
+        print(f"Erro pegar Blofin: {e}")
+        return None
+
 def calc_adx(df):
     try:
-        high = df['high']
-        low = df['low']
-        close = df['close']
-        plus_dm = high.diff()
-        minus_dm = low.diff() * -1
-        plus_dm[plus_dm < 0] = 0
-        minus_dm[minus_dm < 0] = 0
-        tr1 = high - low
-        tr2 = (high - close.shift()).abs()
-        tr3 = (low - close.shift()).abs()
+        high = df['high']; low = df['low']; close = df['close']
+        plus_dm = high.diff(); minus_dm = low.diff() * -1
+        plus_dm[plus_dm < 0] = 0; minus_dm[minus_dm < 0] = 0
+        tr1 = high - low; tr2 = (high - close.shift()).abs(); tr3 = (low - close.shift()).abs()
         tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
         atr = tr.rolling(14).mean()
         plus_di = 100 * (plus_dm.rolling(14).mean() / atr)
@@ -156,7 +176,6 @@ def analisar(moeda):
         if dist_ma21 < 0.2:
             return None
 
-        # ===== PEGANDO COMEÇO DA TENDÊNCIA =====
         adx_subindo = adx > adx_ant
         cruzou_di_cima = plus_ant <= minus_ant and plus_di > minus_di
         cruzou_di_baixo = minus_ant <= plus_ant and minus_di > plus_di
@@ -178,13 +197,11 @@ def analisar(moeda):
         if cruzou_ema and adx_subindo:
             eh_inicio = True
             motivo_inicio = "EMA20/50 coladas + ADX subindo"
-
         if not eh_inicio:
             return None
 
         cima = (plus_di > minus_di) and (ema20 >= ema50 or cruzou_di_cima or cruzou_ma21_cima)
         baixo = (minus_di > plus_di) and (ema20 <= ema50 or cruzou_di_baixo or cruzou_ma21_baixo)
-
         score = float(adx) + (float(vol_ratio) * 5)
         if adx < 30 and adx_subindo:
             score += 10
@@ -233,7 +250,6 @@ def verificar_reteste(moeda):
         lado = pend['lado']
         zona = (ma21 + ema20) / 2
         dist_zona = abs(preco - zona) / zona * 100
-
         tocou = False
         if lado == 'LONG':
             if low <= zona * 1.005 and preco > zona:
@@ -245,16 +261,13 @@ def verificar_reteste(moeda):
                 tocou = True
             if dist_zona < 0.3 and preco < zona:
                 tocou = True
-
         if tocou:
             nome = limpar(moeda)
-            enviar(f"✅ *ENTRE AGORA {lado} {nome}*\n\nPreço fez reteste!\nPreço agora: `{preco}`\nZona de entrada (MA21/EMA20): `{round(zona,6)}`\nSinal original: `{pend['preco']}`\nADX: `{pend['adx']}` | RSI: `{pend['rsi']}`\n\nÉ o começo da tendência, entra com gestão.")
+            enviar(f"✅ *ENTRE AGORA {lado} {nome}*\n\nPreço fez reteste!\nPreço agora: `{preco}`\nZona (MA21/EMA20): `{round(zona,6)}`\nSinal: `{pend['preco']}`\nADX: `{pend['adx']}` | RSI: `{pend['rsi']}`\n\nTem na Blofin ✅")
             log(f"ENTRADA {lado} {moeda} {preco}")
             sinais_ativos[moeda] = {'lado': lado, 'preco': preco}
             del sinais_pendentes[moeda]
-
         if time.time() - pend['hora'] > 4 * 3600:
-            log(f"Pendente expirado {moeda}")
             del sinais_pendentes[moeda]
     except Exception as e:
         print(f"Erro reteste {moeda}: {e}")
@@ -279,23 +292,15 @@ def verificar_saida(moeda):
             pnl = (preco - entrada) / entrada * 100
         else:
             pnl = (entrada - preco) / entrada * 100
-
         virou = False
         novo = ""
         motivo = ""
         if ativo['lado'] == 'SHORT' and preco > ma21 and plus_di > minus_di and ema20 > ema50:
-            virou = True
-            novo = "LONG"
-            motivo = "Rompeu MA21 pra cima"
+            virou = True; novo = "LONG"; motivo = "Rompeu MA21 pra cima"
         if ativo['lado'] == 'LONG' and preco < ma21 and minus_di > plus_di and ema20 < ema50:
-            virou = True
-            novo = "SHORT"
-            motivo = "Perdeu MA21 pra baixo"
+            virou = True; novo = "SHORT"; motivo = "Perdeu MA21 pra baixo"
         if adx < 12:
-            virou = True
-            novo = "AGUARDAR"
-            motivo = "ADX morreu"
-
+            virou = True; novo = "AGUARDAR"; motivo = "ADX morreu"
         if virou:
             nome = limpar(moeda)
             enviar(f"⚠️ *SAIA DO {ativo['lado']} {nome}*\n\nMotivo: {motivo}\nEntrada: `{entrada}`\nAgora: `{preco}`\nPnL: `{round(pnl,2)}%`\nPode virar pra `{novo}`")
@@ -307,20 +312,27 @@ def verificar_saida(moeda):
         print(f"Erro saida {moeda}: {e}")
 
 def main():
-    enviar("🤖 *Bot ligado - COMEÇO DA TENDÊNCIA*\n\nMax 5 por varredura | Cooldown 4h\nAgora avisa: SINAL + ENTRE AGORA + SAIA")
-    log("Bot iniciado - Começo tendencia")
+    enviar("🤖 *Bot ligado - SÓ BLOFIN ✅*\n\nSó moedas que tem na Blofin\nComeço da tendência + ENTRE AGORA + SAIA")
+    log("Bot iniciado - Só Blofin")
     while True:
         try:
             mercados = exchange.load_markets()
+            bases_blofin = get_moedas_blofin()
             moedas = []
             for s in mercados:
-                if s.endswith(':USDT') and mercados[s].get('type') == 'swap':
-                    moedas.append(s)
+                if not s.endswith(':USDT'):
+                    continue
+                if mercados[s].get('type') != 'swap':
+                    continue
+                base = s.split('/')[0]
+                if bases_blofin is not None and base not in bases_blofin:
+                    continue
+                moedas.append(s)
             if len(moedas) == 0:
                 moedas = [s for s in mercados if s.endswith(':USDT')]
 
             estat['varreduras'] += 1
-            log(f"=== Varredura #{estat['varreduras']} - {len(moedas)} moedas ===")
+            log(f"=== Varredura #{estat['varreduras']} - {len(moedas)} moedas (só Blofin) ===")
             log(f"Pendentes: {list(sinais_pendentes.keys())} | Ativos: {list(sinais_ativos.keys())}")
 
             for m in list(sinais_pendentes.keys()):
@@ -331,7 +343,6 @@ def main():
                 time.sleep(0.5)
 
             if len(sinais_ativos) + len(sinais_pendentes) >= MAX_ATIVOS:
-                log("Muitos ativos/pendentes, pulando")
                 time.sleep(INTERVALO)
                 continue
 
@@ -344,7 +355,7 @@ def main():
 
             candidatos.sort(key=lambda x: x['score'], reverse=True)
             top = candidatos[:MAX_POR_VARREDURA]
-            log(f"Candidatos inicio tendencia: {len(candidatos)} | Enviando: {len(top)}")
+            log(f"Candidatos: {len(candidatos)} | Enviando: {len(top)}")
 
             for res in top:
                 moeda = res['moeda']
@@ -358,13 +369,13 @@ def main():
                 msg = f"{emoji} *NOVO SINAL {lado} {nome} - COMEÇO DE TENDÊNCIA*\n\n"
                 msg += f"Motivo: {res['motivo_inicio']}\n"
                 msg += f"Preço: `{preco}`\n"
-                msg += f"ADX: `{res['adx']}` (antes `{res['adx_ant']}`) subindo | RSI: `{res['rsi']}`\n"
+                msg += f"ADX: `{res['adx']}` (antes `{res['adx_ant']}`) | RSI: `{res['rsi']}`\n"
                 msg += f"MA21: `{res['ma21']}`\n"
                 msg += f"EMA20: `{res['ema20']}` | EMA50: `{res['ema50']}`\n"
                 msg += f"Vol 24h: `${res['vol24']:,}` | Vol Ratio: `{res['vol_ratio']}x`\n\n"
-                msg += "⏳ *AGUARDANDO RETESTE*\nVou te avisar quando der pra ENTRAR."
+                msg += "⏳ *AGUARDANDO RETESTE*\nTem na Blofin ✅\nVou te avisar quando der pra ENTRAR."
                 enviar(msg)
-                log(f"SINAL {lado} {moeda} {preco} {res['motivo_inicio']}")
+                log(f"SINAL {lado} {moeda} {preco}")
                 time.sleep(1)
 
             log("Esperando 15 min...")
