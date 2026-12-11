@@ -1,5 +1,6 @@
 # ============================================================
-# BOT FUTUROS OKX - VERSÃO COMPLETA
+# BOT FUTUROS OKX - VERSÃO COMPLETA + FAKE WEB SERVER
+# Pra rodar como Web Service no Render sem erro de porta
 # Sem limite | 15min | Filtro Folgado | Alerta de SAÍDA
 # ============================================================
 import os
@@ -8,6 +9,8 @@ import ccxt
 import pandas as pd
 import requests
 import numpy as np
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone
 
 # ===== CONFIG TELEGRAM =====
@@ -25,6 +28,26 @@ def enviar(msg):
 def log(msg):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
+# ===== FAKE WEB SERVER PRO RENDER NÃO RECLAMAR DA PORTA =====
+def keep_alive():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Bot OK - rodando")
+        def do_HEAD(self):
+            self.send_response(200)
+            self.end_headers()
+        def log_message(self, format, *args):
+            return
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    print(f"Servidor fake ligado na porta {port}", flush=True)
+    server.serve_forever()
+
+# Liga o servidor fake em segundo plano
+threading.Thread(target=keep_alive, daemon=True).start()
+
 # ===== CONFIG GERAL =====
 TIMEFRAME = '15m'
 INTERVALO_SEGUNDOS = 900  # 15 minutos
@@ -35,10 +58,10 @@ ADX_MIN = 15
 ADX_MAX = 50
 RSI_MIN = 30
 RSI_MAX = 70
-MIN_VOLUME_24H = 500000  # 500k - folgado, pega mais moedas
-MAX_DIST_EMA20 = 1.15    # 15% longe da EMA20 ainda vale
-MAX_DIST_MINIMA_24H = 1.30 # 30% longe da mínima ainda vale
-MIN_DIST_EMA = 0.002     # precisa estar pelo menos 0.2% longe da MA pra não ser lateral
+MIN_VOLUME_24H = 500000
+MAX_DIST_EMA20 = 1.15
+MAX_DIST_MINIMA_24H = 1.30
+MIN_DIST_EMA = 0.002
 
 # ===== EXCHANGE OKX =====
 exchange = ccxt.okx({
@@ -97,7 +120,6 @@ def calcular_bollinger(close, periodo=20):
     return upper, ma.iloc[-1], lower
 
 def limpar_nome(moeda):
-    # BTC/USDT:USDT -> BTCUSDT
     return moeda.replace('/USDT:USDT', '').replace('/', '') + 'USDT'
 
 # ===== ANÁLISE PRINCIPAL =====
@@ -109,29 +131,22 @@ def analisar(moeda):
 
         df = pd.DataFrame(ohlcv, columns=['time','open','high','low','close','volume'])
         preco = float(df['close'].iloc[-1])
-        open_atual = float(df['open'].iloc[-1])
-        high_atual = float(df['high'].iloc[-1])
-        low_atual = float(df['low'].iloc[-1])
         vol_candle = float(df['volume'].iloc[-1])
 
-        # Volume 24h = 96 candles de 15m
         vol24 = float(df['volume'].tail(96).sum() * preco)
         vol_media = float(df['volume'].tail(20).mean())
         vol_ratio = vol_candle / vol_media if vol_media > 0 else 0
 
         estatisticas['analisadas'] += 1
 
-        # --- FILTRO 1: VOLUME ---
         if vol24 < MIN_VOLUME_24H:
             estatisticas['rejeitadas_volume'] += 1
             return None
 
-        # --- COOLDOWN 1h POR MOEDA ---
         agora = time.time()
         if moeda in ultimo_sinal and (agora - ultimo_sinal[moeda]) < COOLDOWN_HORAS * 3600:
             return None
 
-        # --- INDICADORES ---
         ma21 = float(df['close'].rolling(21).mean().iloc[-1])
         ma50 = float(df['close'].rolling(50).mean().iloc[-1])
         ema20 = calcular_ema(df['close'], 20)
@@ -144,32 +159,24 @@ def analisar(moeda):
         maxima_24h = float(df['high'].tail(96).max())
         variacao_24h = ((maxima_24h - minima_24h) / minima_24h * 100) if minima_24h > 0 else 0
 
-        # Distâncias
         dist_ema20 = preco / ema20 if ema20 > 0 else 1
         dist_minima = preco / minima_24h if minima_24h > 0 else 1
         dist_ma21_pct = abs(preco - ma21) / ma21 * 100 if ma21 > 0 else 0
 
-        # --- FILTRO 2: ADX ---
         if adx < ADX_MIN or adx > ADX_MAX:
             estatisticas['rejeitadas_adx'] += 1
             return None
 
-        # --- FILTRO 3: DISTÂNCIA MUITO LONGE ---
         if dist_ema20 > MAX_DIST_EMA20 or dist_ema20 < (1 / MAX_DIST_EMA20):
             return None
         if dist_minima > MAX_DIST_MINIMA_24H:
             return None
-
-        # --- FILTRO 4: MUITO COLADO NA MA21 (lateral) ---
         if dist_ma21_pct < (MIN_DIST_EMA * 100):
             return None
 
-        # --- DEFINE TENDÊNCIA ---
-        # Tendência forte = DI maior + preço do lado certo da MA + EMA20 vs EMA50
         tendencia_cima = (plus_di > minus_di) and (ema20 > ema50)
         tendencia_baixo = (minus_di > plus_di) and (ema20 < ema50)
 
-        # Fallback folgado: se DI já aponta, vale mesmo se EMA estiver perto
         if plus_di > minus_di + 2:
             tendencia_cima = True
         if minus_di > plus_di + 2:
@@ -178,7 +185,6 @@ def analisar(moeda):
         # ===== SINAL LONG =====
         if tendencia_cima and preco > ma21:
             if rsi < RSI_MAX:
-                # Evita comprar no topo do Bollinger
                 if preco < upper_bb * 1.02:
                     return {
                         'lado': 'LONG', 'preco': preco, 'adx': round(float(adx),1),
@@ -203,11 +209,8 @@ def analisar(moeda):
                         'variacao_24h': round(float(variacao_24h),2),
                         'upper_bb': round(float(upper_bb),6), 'lower_bb': round(float(lower_bb),6)
                     }
-
         return None
-
     except Exception as e:
-        # Não trava o loop por causa de 1 moeda
         if '429' not in str(e) and 'rate' not in str(e).lower():
             print(f"Erro {moeda}: {e}")
         return None
@@ -227,7 +230,6 @@ def verificar_saida(moeda):
         ativo = sinais_ativos[moeda]
         preco_entrada = ativo['preco']
 
-        # Calcula lucro/preju se tivesse entrado no sinal
         if ativo['lado'] == 'LONG':
             pnl_pct = (preco - preco_entrada) / preco_entrada * 100
         else:
@@ -237,19 +239,16 @@ def verificar_saida(moeda):
         novo_lado = ""
         motivo = ""
 
-        # Estava SHORT e virou pra cima
         if ativo['lado'] == 'SHORT' and preco > ma21 and plus_di > minus_di and ema20 > ema50:
             virou = True
             novo_lado = "LONG"
             motivo = "Preço rompeu MA21 pra cima + DI+ > DI-"
 
-        # Estava LONG e virou pra baixo
         if ativo['lado'] == 'LONG' and preco < ma21 and minus_di > plus_di and ema20 < ema50:
             virou = True
             novo_lado = "SHORT"
             motivo = "Preço perdeu MA21 pra baixo + DI- > DI+"
 
-        # Saída por ADX morrendo (perdeu força)
         if adx < 12:
             virou = True
             novo_lado = "AGUARDAR"
@@ -286,12 +285,10 @@ def main():
             log(f"=== Varredura #{estatisticas['varreduras']} - {len(moedas)} moedas OKX ===")
             log(f"Sinais ativos agora: {list(sinais_ativos.keys())}")
 
-            # 1. Checa SAÍDA primeiro
             for moeda in list(sinais_ativos.keys()):
                 verificar_saida(moeda)
                 time.sleep(0.5)
 
-            # 2. Procura novos sinais - SEM LIMITE
             novos = 0
             for moeda in moedas:
                 res = analisar(moeda)
