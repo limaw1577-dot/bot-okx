@@ -1,4 +1,4 @@
-requests
+ccxt
 pandas
+requests
 numpy
-Flask
