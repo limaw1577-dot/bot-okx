@@ -1,7 +1,4 @@
-# BOT CACADOR - PRA OPERAR NA BLOFIN - NOVO COMPLETO
-# Flask na frente (Render acha porta) + Bot atras (varre 498 moedas)
-# LONG + SHORT | Lateral + Squeeze + Volume + Rompimento + ADX + RSI + MA21
-
+# BOT CACADOR - BLOFIN - COM TELEGRAM VIA ENV VARS
 import time
 import os
 import requests
@@ -9,7 +6,22 @@ import pandas as pd
 import threading
 from flask import Flask
 
-# ============ FLASK - FICA NA FRENTE ============
+# ============ TELEGRAM - LE DO RENDER ============
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+def enviar_telegram(msg):
+    if not TELEGRAM_TOKEN or not CHAT_ID:
+        print("Telegram sem TOKEN ou CHAT_ID - pulando envio")
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+        requests.post(url, json={"chat_id": CHAT_ID, "text": msg}, timeout=10)
+        print(f"Telegram enviado: {msg[:50]}")
+    except Exception as e:
+        print(f"Erro Telegram: {e}")
+
+# ============ FLASK ============
 app = Flask(__name__)
 
 @app.route('/')
@@ -22,11 +34,7 @@ COOLDOWN_MIN = 120
 MAX_MOVE_24H = 15
 VOLUME_MULT = 3.0
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0",
-    "Accept": "application/json"
-}
-
+HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 ultimo_sinal = {}
 posicoes_abertas = {}
 
@@ -189,19 +197,21 @@ def rodar():
             saida = analisar_saida(sym)
             if saida:
                 print(saida)
+                enviar_telegram(saida)
                 time.sleep(0.3)
                 continue
             sinal = analisar(sym)
             if sinal:
                 print(sinal)
+                enviar_telegram(sinal)
         except Exception as e:
             print(f"Erro {sym}: {e}")
             continue
         time.sleep(0.3)
 
-# ============ NOVO: BOT EM THREAD, FLASK NA FRENTE ============
 def loop_bot():
     print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT")
+    enviar_telegram("BOT LIGADO ✅ - Varrendo 498 moedas - LONG + SHORT - BLOFIN")
     while True:
         try:
             rodar()
