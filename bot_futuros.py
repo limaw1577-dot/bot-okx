@@ -1,18 +1,14 @@
-# BOT CACADOR - BLOFIN - COM TELEGRAM + VARREDURA + MODO ARRANQUE PRA QUALQUER MOEDA
+# BOT CACADOR - BLOFIN - COMPLETO - COM ARRANQUE PRA QUALQUER MOEDA
 import time
 import os
 import requests
 import pandas as pd
 import threading
 from flask import Flask
-
-# ============ TELEGRAM ============
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
-
 def enviar_telegram(msg):
     if not TELEGRAM_TOKEN or not CHAT_ID:
-        print("Telegram sem TOKEN ou CHAT_ID - pulando envio")
         return
     try:
         url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -20,24 +16,17 @@ def enviar_telegram(msg):
         print(f"Telegram enviado: {msg[:50]}")
     except Exception as e:
         print(f"Erro Telegram: {e}")
-
-# ============ FLASK ============
 app = Flask(__name__)
-
 @app.route('/')
 def home():
     return "BOT BLOFIN RODANDO - 498 MOEDAS + ARRANQUE"
-
-# ============ CONFIG ============
 BASE = "https://openapi.blofin.com"
 COOLDOWN_MIN = 120
 MAX_MOVE_24H = 70
 VOLUME_MULT = 3.0
-
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 ultimo_sinal = {}
 posicoes_abertas = {}
-
 def get_json_com_retry(url, tentativas=3):
     for i in range(tentativas):
         try:
@@ -50,7 +39,6 @@ def get_json_com_retry(url, tentativas=3):
             print(f"Retry {i+1} falhou: {e}")
             time.sleep(1)
     return {"data": []}
-
 def get_symbols_blofin():
     url1 = f"{BASE}/api/v1/market/instruments?instType=SWAP"
     data = get_json_com_retry(url1)
@@ -59,14 +47,12 @@ def get_symbols_blofin():
         if s['instId'].endswith('USDT'):
             symbols.append(s['instId'])
     if not symbols:
-        print("Blofin instruments veio 0, tentando tickers Blofin...")
         url2 = f"{BASE}/api/v1/market/tickers?instType=SWAP"
         data2 = get_json_com_retry(url2)
         for s in data2.get('data', []):
             if s['instId'].endswith('USDT'):
                 symbols.append(s['instId'])
     if not symbols:
-        print("Blofin bloqueou IP do Render, usando OKX so pra LER o preco...")
         try:
             url3 = "https://www.okx.com/api/v5/public/instruments?instType=SWAP"
             d3 = requests.get(url3, headers=HEADERS, timeout=15).json()
@@ -77,9 +63,8 @@ def get_symbols_blofin():
             print(f"OKX falhou: {e}")
     print(f"Achou {len(symbols)} moedas - SINAIS PRA OPERAR NA BLOFIN")
     if not symbols:
-        return ["BTC-USDT", "ETH-USDT", "SOL-USDT", "DOGE-USDT", "XRP-USDT", "AT-USDT"]
+        return ["BTC-USDT", "ETH-USDT", "SOL-USDT", "DOGE-USDT", "XRP-USDT"]
     return symbols
-
 def get_klines_blofin(instId, limit=100):
     url = f"{BASE}/api/v1/market/candles?instId={instId}&bar=15m&limit={limit}"
     data = get_json_com_retry(url, tentativas=2)
@@ -99,19 +84,16 @@ def get_klines_blofin(instId, limit=100):
     for c in ['open', 'high', 'low', 'close', 'vol']:
         df[c] = df[c].astype(float)
     return df
-
 def calc_rsi(df, period=14):
     delta = df['close'].diff()
     gain = delta.where(delta > 0, 0).rolling(period).mean()
     loss = -delta.where(delta < 0, 0).rolling(period).mean()
     rs = gain / loss.replace(0, 0.00001)
     return 100 - (100 / (1 + rs))
-
 def calc_adx(df, period=14):
     tr = (df['high'] - df['low']).rolling(period).mean()
     dm = abs(df['close'] - df['close'].shift(1)).rolling(period).mean()
     return (dm / tr.replace(0, 0.00001) * 100).fillna(0)
-
 def analisar(symbol):
     df = get_klines_blofin(symbol)
     if df is None or len(df) < 50:
@@ -124,30 +106,19 @@ def analisar(symbol):
     vol_atual = df['vol'].iloc[-1]
     vol_media = df['vol'].tail(20).mean()
     vol_mult = vol_atual / vol_media if vol_media > 0 else 0
-
-    # Cooldown vale pra qualquer modo
     if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
         return None
-
-    # ============ MODO ARRANQUE - QUALQUER MOEDA ============
-    # Vela atual de 15m
     var_candle = (close - open_candle) / open_candle * 100
-
-    # ARRANQUE LONG: subiu +5% na vela + volume 2x + acima da MA21
     if var_candle >= 5 and vol_mult >= 2 and close > ma21:
         ultimo_sinal[symbol] = time.time()
         stop_arranque = df['low'].iloc[-1]
         posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': stop_arranque, 'realizou_50': False}
         return f"ARRANQUE LONG - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Vela 15m: +{var_candle:.1f}% | Volume {vol_mult:.1f}x | RSI: {rsi_v:.0f} | Stop: {stop_arranque:.4f}"
-
-    # ARRANQUE SHORT: caiu -5% na vela + volume 2x + abaixo da MA21
     if var_candle <= -5 and vol_mult >= 2 and close < ma21:
         ultimo_sinal[symbol] = time.time()
         stop_arranque = df['high'].iloc[-1]
         posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': stop_arranque, 'realizou_50': False}
         return f"ARRANQUE SHORT - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Vela 15m: {var_candle:.1f}% | Volume {vol_mult:.1f}x | RSI: {rsi_v:.0f} | Stop: {stop_arranque:.4f}"
-
-    # ============ MODO NORMAL - ROMPIMENTO LENTO ============
     lateral = df.tail(32)
     range_lateral = (lateral['high'].max() - lateral['low'].min()) / lateral['close'].mean() * 100
     if range_lateral > 4:
@@ -174,7 +145,6 @@ def analisar(symbol):
         posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': maxima_lateral, 'realizou_50': False}
         return f"INICIO SHORT - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Stop: {maxima_lateral:.4f} | RSI: {rsi_v:.0f} | ADX: {adx_v:.0f} | Volume {vol_mult:.1f}x"
     return None
-
 def analisar_saida(symbol):
     if symbol not in posicoes_abertas:
         return None
@@ -211,7 +181,6 @@ def analisar_saida(symbol):
             del posicoes_abertas[symbol]
             return f"SAI DE TUDO SHORT - {symbol} - BLOFIN | Entrou: {entrada:.4f} | Saiu: {close:.4f} | Lucro: +{lucro:.1f}%"
     return None
-
 def rodar():
     symbols = get_symbols_blofin()
     print(f"Varrendo {len(symbols)} moedas - sinais pra Blofin...")
@@ -235,7 +204,6 @@ def rodar():
             continue
         time.sleep(0.3)
     print(f"✅ Varredura concluida - {len(symbols)} ativos analisados - {sinais_hoje} sinais - {len(posicoes_abertas)} posicoes abertas")
-
 def loop_bot():
     print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT + ARRANQUE")
     enviar_telegram("BOT LIGADO ✅ - Varrendo 498 moedas - LONG + SHORT + ARRANQUE - BLOFIN")
@@ -246,9 +214,7 @@ def loop_bot():
             print(f"Erro geral: {e}")
         print("Aguardando 15min...")
         time.sleep(900)
-
 threading.Thread(target=loop_bot, daemon=True).start()
-
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     print(f"Flask rodando na porta {port}")
