@@ -1,106 +1,206 @@
-# BOT CAÇADOR DE INÍCIO DE TENDÊNCIA - LONG + SHORT
-# Filtros: lateral + squeeze + volume + rompimento + ADX + RSI + MA21
+# BOT CAÇADOR DE INÍCIO DE TENDÊNCIA - BLOFIN
+# LONG + SHORT | Lateral + Squeeze + Volume + Rompimento + ADX + RSI + MA21
+# Anti-falso: só manda com tudo junto, cooldown 2h, bloqueia se já andou +15%
 
-import time, requests, pandas as pd
+import time
+import requests
+import pandas as pd
 
-# CONFIG
+BASE = "https://openapi.blofin.com"
 TIMEFRAME = "15m"
-COOLDOWN_MIN = 120  # 2h por moeda
-MAX_MOVE_24H = 15  # se já andou mais de 15%, bloqueia
-VOLUME_MULT = 3.0  # volume tem que ser 3x a média
+COOLDOWN_MIN = 120
+MAX_MOVE_24H = 15
+VOLUME_MULT = 3.0
 
 ultimo_sinal = {}
+posicoes_abertas = {}  # pra controlar a saída / trailing
 
-def get_klines(symbol, limit=100):
-    url = f"https://fapi.binance.com/fapi/v1/klines?symbol={symbol}&interval={TIMEFRAME}&limit={limit}"
-    data = requests.get(url).json()
-    df = pd.DataFrame(data, columns=['time','open','high','low','close','vol','a','b','c','d','e','f'])
+# ============ BLOFIN API ============
+def get_symbols_blofin():
+    url = f"{BASE}/api/v1/market/instruments?instType=SWAP"
+    try:
+        data = requests.get(url, timeout=15).json()
+        symbols = []
+        for s in data.get('data', []):
+            if s['instId'].endswith('USDT'):
+                symbols.append(s['instId'])
+        return symbols
+    except Exception as e:
+        print(f"Erro ao buscar símbolos Blofin: {e}")
+        return ["BTC-USDT", "ETH-USDT", "SOL-USDT", "DOGE-USDT", "XRP-USDT"]
+
+def get_klines_blofin(instId, limit=100):
+    url = f"{BASE}/api/v1/market/candles?instId={instId}&bar=15m&limit={limit}"
+    data = requests.get(url, timeout=10).json()
+    rows = sorted(data.get('data', []), key=lambda x: int(x[0]))
+    if not rows:
+        return None
+    df = pd.DataFrame(rows, columns=['time','open','high','low','close','vol','a','b','c'])
     for c in ['open','high','low','close','vol']:
         df[c] = df[c].astype(float)
     return df
 
-def rsi(df, period=14):
+# ============ INDICADORES ============
+def calc_rsi(df, period=14):
     delta = df['close'].diff()
-    gain = delta.where(delta>0, 0).rolling(period).mean()
-    loss = -delta.where(delta<0, 0).rolling(period).mean()
-    rs = gain / loss
+    gain = delta.where(delta > 0, 0).rolling(period).mean()
+    loss = -delta.where(delta < 0, 0).rolling(period).mean()
+    rs = gain / loss.replace(0, 0.00001)
     return 100 - (100 / (1 + rs))
 
-def adx(df, period=14):
-    # simplificado: usa variação da MA para medir força
+def calc_adx(df, period=14):
     tr = (df['high'] - df['low']).rolling(period).mean()
     dm = abs(df['close'] - df['close'].shift(1)).rolling(period).mean()
-    return (dm / tr * 100).fillna(0)
+    adx = (dm / tr.replace(0, 0.00001) * 100).fillna(0)
+    return adx
 
+# ============ ANALISAR ENTRADA ============
 def analisar(symbol):
-    df = get_klines(symbol)
-    if len(df) < 50: return None
+    df = get_klines_blofin(symbol)
+    if df is None or len(df) < 50:
+        return None
 
     close = df['close'].iloc[-1]
     ma21 = df['close'].rolling(21).mean().iloc[-1]
-    rsi_v = rsi(df).iloc[-1]
-    adx_v = adx(df).iloc[-1]
+    rsi_v = calc_rsi(df).iloc[-1]
+    adx_v = calc_adx(df).iloc[-1]
 
-    # 1. Lateralização 6-12h = últimos 24-48 candles de 15m
+    # 1. Lateralização 6-12h - últimos 32 candles de 15m = 8h
     lateral = df.tail(32)
     range_lateral = (lateral['high'].max() - lateral['low'].min()) / lateral['close'].mean() * 100
-    if range_lateral > 4:  # andou mais de 4% de lado, não tá quieta
-        return None
+    if range_lateral > 4:
+        return None  # não tava quieta, já andou
 
-    # 2. Bollinger Squeeze
+    # 2. Bollinger Squeeze - mola apertada
     ma20 = df['close'].rolling(20).mean().iloc[-1]
     std = df['close'].rolling(20).std().iloc[-1]
-    upper = ma20 + 2*std
-    lower = ma20 - 2*std
+    upper = ma20 + 2 * std
+    lower = ma20 - 2 * std
     largura = (upper - lower) / ma20 * 100
-    if largura > 3.5:  # banda aberta, não tá apertada
-        return None
+    if largura > 3.5:
+        return None  # banda aberta, sem squeeze
 
-    # 3. Volume explodindo
+    # 3. Volume explodindo 3x
     vol_atual = df['vol'].iloc[-1]
     vol_media = df['vol'].tail(20).mean()
-    if vol_atual < vol_media * VOLUME_MULT:
+    vol_mult = vol_atual / vol_media if vol_media > 0 else 0
+    if vol_mult < VOLUME_MULT:
         return None
 
-    # 4. Variação 24h - anti-falso
-    variacao_24h = (close - df['close'].iloc[-96]) / df['close'].iloc[-96] * 100 if len(df) >= 96 else 0
-    if abs(variacao_24h) > MAX_MOVE_24H:
-        return None
+    # 4. Anti-falso: se já andou mais de 15% em 24h, bloqueia
+    if len(df) >= 96:
+        variacao_24h = (close - df['close'].iloc[-96]) / df['close'].iloc[-96] * 100
+        if abs(variacao_24h) > MAX_MOVE_24H:
+            return None
 
-    # 5. Cooldown
-    if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN*60:
+    # 5. Cooldown 2h por moeda
+    if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
         return None
 
     maxima_lateral = lateral['high'].max()
     minima_lateral = lateral['low'].min()
 
-    # LONG
+    # ===== LONG =====
     if close > maxima_lateral and close > ma21 and adx_v > 20 and 55 <= rsi_v <= 68:
         ultimo_sinal[symbol] = time.time()
-        return f"🚀 INÍCIO LONG - {symbol}\n6h de lado | Squeeze | Volume {vol_atual/vol_media:.1f}x | Rompeu {maxima_lateral:.4f}\nEntrada: {close:.4f} | Stop: {minima_lateral:.4f} | RSI: {rsi_v:.0f} | ADX: {adx_v:.0f}\nAlvo: surfar com trailing - sai só se perder MA21"
+        posicoes_abertas[symbol] = {
+            'lado': 'LONG', 'entrada': close, 'topo': close,
+            'stop': minima_lateral, 'realizou_50': False
+        }
+        return (
+            f"🚀 INÍCIO LONG - {symbol}\n"
+            f"6h de lado | Squeeze | Volume {vol_mult:.1f}x | Rompeu {maxima_lateral:.4f}\n"
+            f"Entrada: {close:.4f} | Stop: {minima_lateral:.4f}\n"
+            f"RSI: {rsi_v:.0f} | ADX: {adx_v:.0f} | MA21: {ma21:.4f}\n"
+            f"Alvo: SURFAR - sai só se perder MA21"
+        )
 
-    # SHORT
+    # ===== SHORT =====
     if close < minima_lateral and close < ma21 and adx_v > 20 and 32 <= rsi_v <= 45:
         ultimo_sinal[symbol] = time.time()
-        return f"🔻 INÍCIO SHORT - {symbol}\n6h de lado | Squeeze | Volume {vol_atual/vol_media:.1f}x | Perdeu {minima_lateral:.4f}\nEntrada: {close:.4f} | Stop: {maxima_lateral:.4f} | RSI: {rsi_v:.0f} | ADX: {adx_v:.0f}\nAlvo: surfar com trailing - sai só se voltar pra MA21"
+        posicoes_abertas[symbol] = {
+            'lado': 'SHORT', 'entrada': close, 'fundo': close,
+            'stop': maxima_lateral, 'realizou_50': False
+        }
+        return (
+            f"🔻 INÍCIO SHORT - {symbol}\n"
+            f"6h de lado | Squeeze | Volume {vol_mult:.1f}x | Perdeu {minima_lateral:.4f}\n"
+            f"Entrada: {close:.4f} | Stop: {maxima_lateral:.4f}\n"
+            f"RSI: {rsi_v:.0f} | ADX: {adx_v:.0f} | MA21: {ma21:.4f}\n"
+            f"Alvo: SURFAR - sai só se voltar pra MA21"
+        )
 
     return None
 
-# LOOP
+# ============ ANALISAR SAÍDA / TRAILING ============
+def analisar_saida(symbol):
+    if symbol not in posicoes_abertas:
+        return None
+    pos = posicoes_abertas[symbol]
+    df = get_klines_blofin(symbol)
+    if df is None or len(df) < 22:
+        return None
+
+    close = df['close'].iloc[-1]
+    ma21 = df['close'].rolling(21).mean().iloc[-1]
+    vol_atual = df['vol'].iloc[-1]
+    vol_media = df['vol'].tail(20).mean()
+
+    if pos['lado'] == 'LONG':
+        lucro = (close - pos['entrada']) / pos['entrada'] * 100
+        # Atualiza topo
+        if close > pos['topo']:
+            pos['topo'] = close
+        # 1. Realiza 50% com +25%
+        if lucro >= 25 and not pos['realizou_50']:
+            pos['realizou_50'] = True
+            return f"💰 REALIZA 50% - {symbol}\nEntrou: {pos['entrada']:.4f} | Agora: {close:.4f} | Lucro: +{lucro:.1f}%\nTira metade, resto roda sem risco"
+        # 2. Trailing - sobe stop
+        queda_do_topo = (pos['topo'] - close) / pos['topo'] * 100
+        # 3. Saída total
+        if close < ma21 or queda_do_topo >= 10 or vol_atual < vol_media * 0.5:
+            del posicoes_abertas[symbol]
+            return f"🚨 SAI DE TUDO LONG - {symbol}\nEntrou: {pos['entrada']:.4f} | Saiu: {close:.4f} | Lucro: +{lucro:.1f}%\nMotivo: Perdeu MA21 / Caiu 10% do topo / Volume secou"
+
+    if pos['lado'] == 'SHORT':
+        lucro = (pos['entrada'] - close) / pos['entrada'] * 100
+        if close < pos['fundo']:
+            pos['fundo'] = close
+        if lucro >= 25 and not pos['realizou_50']:
+            pos['realizou_50'] = True
+            return f"💰 REALIZA 50% - {symbol}\nEntrou: {pos['entrada']:.4f} | Agora: {close:.4f} | Lucro: +{lucro:.1f}%\nTira metade, resto roda sem risco"
+        subida_do_fundo = (close - pos['fundo']) / pos['fundo'] * 100
+        if close > ma21 or subida_do_fundo >= 10 or vol_atual < vol_media * 0.5:
+            del posicoes_abertas[symbol]
+            return f"🚨 SAI DE TUDO SHORT - {symbol}\nEntrou: {pos['entrada']:.4f} | Saiu: {close:.4f} | Lucro: +{lucro:.1f}%\nMotivo: Voltou pra MA21 / Subiu 10% do fundo / Volume secou"
+    return None
+
+# ============ LOOP PRINCIPAL ============
 def rodar():
-    # busca pares USDT da Binance Futures
-    pairs = requests.get("https://fapi.binance.com/fapi/v1/exchangeInfo").json()['symbols']
-    symbols = [s['symbol'] for s in pairs if s['symbol'].endswith('USDT') and s['status']=='TRADING']
-    print(f"Varrendo {len(symbols)} moedas...")
+    symbols = get_symbols_blofin()
+    print(f"Varrendo {len(symbols)} moedas na Blofin...")
     for sym in symbols:
         try:
+            # 1. Checa saída primeiro
+            saida = analisar_saida(sym)
+            if saida:
+                print(saida)
+                # aqui manda pro Telegram
+                continue
+            # 2. Checa entrada nova
             sinal = analisar(sym)
             if sinal:
                 print(sinal)
-                # aqui você manda pro Telegram / WhatsApp
-        except: pass
+                # aqui manda pro Telegram
+        except Exception as e:
+            print(f"Erro {sym}: {e}")
+            continue
 
+print("BOT CAÇADOR BLOFIN INICIADO - LONG + SHORT")
 while True:
-    rodar()
+    try:
+        rodar()
+    except Exception as e:
+        print(f"Erro geral: {e}")
     print("Aguardando 15min...")
     time.sleep(900)
