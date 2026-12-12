@@ -1,4 +1,4 @@
-# BOT CACADOR - BLOFIN - COM TELEGRAM VIA ENV VARS + LOG VARREDURA
+# BOT CACADOR - BLOFIN - COM TELEGRAM + VARREDURA + MODO ARRANQUE PRA QUALQUER MOEDA
 import time
 import os
 import requests
@@ -6,7 +6,7 @@ import pandas as pd
 import threading
 from flask import Flask
 
-# ============ TELEGRAM - LE DO RENDER ============
+# ============ TELEGRAM ============
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
@@ -26,12 +26,12 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "BOT BLOFIN RODANDO - 498 MOEDAS"
+    return "BOT BLOFIN RODANDO - 498 MOEDAS + ARRANQUE"
 
 # ============ CONFIG ============
 BASE = "https://openapi.blofin.com"
 COOLDOWN_MIN = 120
-MAX_MOVE_24H = 15
+MAX_MOVE_24H = 70
 VOLUME_MULT = 3.0
 
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
@@ -117,9 +117,37 @@ def analisar(symbol):
     if df is None or len(df) < 50:
         return None
     close = df['close'].iloc[-1]
+    open_candle = df['open'].iloc[-1]
     ma21 = df['close'].rolling(21).mean().iloc[-1]
     rsi_v = calc_rsi(df).iloc[-1]
     adx_v = calc_adx(df).iloc[-1]
+    vol_atual = df['vol'].iloc[-1]
+    vol_media = df['vol'].tail(20).mean()
+    vol_mult = vol_atual / vol_media if vol_media > 0 else 0
+
+    # Cooldown vale pra qualquer modo
+    if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
+        return None
+
+    # ============ MODO ARRANQUE - QUALQUER MOEDA ============
+    # Vela atual de 15m
+    var_candle = (close - open_candle) / open_candle * 100
+
+    # ARRANQUE LONG: subiu +5% na vela + volume 2x + acima da MA21
+    if var_candle >= 5 and vol_mult >= 2 and close > ma21:
+        ultimo_sinal[symbol] = time.time()
+        stop_arranque = df['low'].iloc[-1]
+        posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': stop_arranque, 'realizou_50': False}
+        return f"ARRANQUE LONG - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Vela 15m: +{var_candle:.1f}% | Volume {vol_mult:.1f}x | RSI: {rsi_v:.0f} | Stop: {stop_arranque:.4f}"
+
+    # ARRANQUE SHORT: caiu -5% na vela + volume 2x + abaixo da MA21
+    if var_candle <= -5 and vol_mult >= 2 and close < ma21:
+        ultimo_sinal[symbol] = time.time()
+        stop_arranque = df['high'].iloc[-1]
+        posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': stop_arranque, 'realizou_50': False}
+        return f"ARRANQUE SHORT - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Vela 15m: {var_candle:.1f}% | Volume {vol_mult:.1f}x | RSI: {rsi_v:.0f} | Stop: {stop_arranque:.4f}"
+
+    # ============ MODO NORMAL - ROMPIMENTO LENTO ============
     lateral = df.tail(32)
     range_lateral = (lateral['high'].max() - lateral['low'].min()) / lateral['close'].mean() * 100
     if range_lateral > 4:
@@ -129,17 +157,12 @@ def analisar(symbol):
     largura = ((ma20 + 2 * std) - (ma20 - 2 * std)) / ma20 * 100
     if largura > 3.5:
         return None
-    vol_atual = df['vol'].iloc[-1]
-    vol_media = df['vol'].tail(20).mean()
-    vol_mult = vol_atual / vol_media if vol_media > 0 else 0
     if vol_mult < VOLUME_MULT:
         return None
     if len(df) >= 96:
         variacao_24h = (close - df['close'].iloc[-96]) / df['close'].iloc[-96] * 100
         if abs(variacao_24h) > MAX_MOVE_24H:
             return None
-    if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
-        return None
     maxima_lateral = lateral['high'].max()
     minima_lateral = lateral['low'].min()
     if close > maxima_lateral and close > ma21 and adx_v > 20 and 55 <= rsi_v <= 68:
@@ -211,12 +234,11 @@ def rodar():
             print(f"Erro {sym}: {e}")
             continue
         time.sleep(0.3)
-    # NOVO: mostra que terminou de varrer
     print(f"✅ Varredura concluida - {len(symbols)} ativos analisados - {sinais_hoje} sinais - {len(posicoes_abertas)} posicoes abertas")
 
 def loop_bot():
-    print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT")
-    enviar_telegram("BOT LIGADO ✅ - Varrendo 498 moedas - LONG + SHORT - BLOFIN")
+    print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT + ARRANQUE")
+    enviar_telegram("BOT LIGADO ✅ - Varrendo 498 moedas - LONG + SHORT + ARRANQUE - BLOFIN")
     while True:
         try:
             rodar()
