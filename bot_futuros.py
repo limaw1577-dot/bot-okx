@@ -1,6 +1,6 @@
-# BOT CAÇADOR DE INÍCIO DE TENDÊNCIA - BLOFIN
+# BOT CAÇADOR DE INÍCIO DE TENDÊNCIA - BLOFIN - COMPLETO CORRIGIDO
 # LONG + SHORT | Lateral + Squeeze + Volume + Rompimento + ADX + RSI + MA21
-# Anti-falso: só manda com tudo junto, cooldown 2h, bloqueia se já andou +15%
+# Anti-falso + Cooldown 2h + Bloqueia se já andou +15% + Trailing + Realiza 50%
 
 import time
 import requests
@@ -12,26 +12,45 @@ COOLDOWN_MIN = 120
 MAX_MOVE_24H = 15
 VOLUME_MULT = 3.0
 
-ultimo_sinal = {}
-posicoes_abertas = {}  # pra controlar a saída / trailing
+HEADERS = {
+    "User-Agent": "Mozilla/5.0",
+    "Accept": "application/json"
+}
 
-# ============ BLOFIN API ============
+ultimo_sinal = {}
+posicoes_abertas = {}
+
+# ============ BLOFIN API COM RETRY ============
+def get_json_com_retry(url, tentativas=3):
+    for i in range(tentativas):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=15)
+            # Se vier vazio ou HTML, tenta de novo
+            if not r.text or r.text.strip().startswith("<"):
+                print(f"Tentando de novo, resposta vazia: {url}")
+                time.sleep(1)
+                continue
+            return r.json()
+        except Exception as e:
+            print(f"Retry {i+1} falhou: {url} - {e}")
+            time.sleep(1)
+    return {"data": []}
+
 def get_symbols_blofin():
     url = f"{BASE}/api/v1/market/instruments?instType=SWAP"
-    try:
-        data = requests.get(url, timeout=15).json()
-        symbols = []
-        for s in data.get('data', []):
-            if s['instId'].endswith('USDT'):
-                symbols.append(s['instId'])
-        return symbols
-    except Exception as e:
-        print(f"Erro ao buscar símbolos Blofin: {e}")
-        return ["BTC-USDT", "ETH-USDT", "SOL-USDT", "DOGE-USDT", "XRP-USDT"]
+    data = get_json_com_retry(url)
+    symbols = []
+    for s in data.get('data', []):
+        if s['instId'].endswith('USDT'):
+            symbols.append(s['instId'])
+    print(f"Achou {len(symbols)} moedas na Blofin")
+    if not symbols:
+        return ["BTC-USDT", "ETH-USDT", "SOL-USDT", "DOGE-USDT", "XRP-USDT", "AT-USDT"]
+    return symbols
 
 def get_klines_blofin(instId, limit=100):
     url = f"{BASE}/api/v1/market/candles?instId={instId}&bar=15m&limit={limit}"
-    data = requests.get(url, timeout=10).json()
+    data = get_json_com_retry(url)
     rows = sorted(data.get('data', []), key=lambda x: int(x[0]))
     if not rows:
         return None
@@ -69,16 +88,16 @@ def analisar(symbol):
     lateral = df.tail(32)
     range_lateral = (lateral['high'].max() - lateral['low'].min()) / lateral['close'].mean() * 100
     if range_lateral > 4:
-        return None  # não tava quieta, já andou
+        return None
 
-    # 2. Bollinger Squeeze - mola apertada
+    # 2. Bollinger Squeeze
     ma20 = df['close'].rolling(20).mean().iloc[-1]
     std = df['close'].rolling(20).std().iloc[-1]
     upper = ma20 + 2 * std
     lower = ma20 - 2 * std
     largura = (upper - lower) / ma20 * 100
     if largura > 3.5:
-        return None  # banda aberta, sem squeeze
+        return None
 
     # 3. Volume explodindo 3x
     vol_atual = df['vol'].iloc[-1]
@@ -148,16 +167,12 @@ def analisar_saida(symbol):
 
     if pos['lado'] == 'LONG':
         lucro = (close - pos['entrada']) / pos['entrada'] * 100
-        # Atualiza topo
         if close > pos['topo']:
             pos['topo'] = close
-        # 1. Realiza 50% com +25%
         if lucro >= 25 and not pos['realizou_50']:
             pos['realizou_50'] = True
             return f"💰 REALIZA 50% - {symbol}\nEntrou: {pos['entrada']:.4f} | Agora: {close:.4f} | Lucro: +{lucro:.1f}%\nTira metade, resto roda sem risco"
-        # 2. Trailing - sobe stop
         queda_do_topo = (pos['topo'] - close) / pos['topo'] * 100
-        # 3. Saída total
         if close < ma21 or queda_do_topo >= 10 or vol_atual < vol_media * 0.5:
             del posicoes_abertas[symbol]
             return f"🚨 SAI DE TUDO LONG - {symbol}\nEntrou: {pos['entrada']:.4f} | Saiu: {close:.4f} | Lucro: +{lucro:.1f}%\nMotivo: Perdeu MA21 / Caiu 10% do topo / Volume secou"
@@ -181,20 +196,18 @@ def rodar():
     print(f"Varrendo {len(symbols)} moedas na Blofin...")
     for sym in symbols:
         try:
-            # 1. Checa saída primeiro
             saida = analisar_saida(sym)
             if saida:
                 print(saida)
-                # aqui manda pro Telegram
+                time.sleep(0.3)
                 continue
-            # 2. Checa entrada nova
             sinal = analisar(sym)
             if sinal:
                 print(sinal)
-                # aqui manda pro Telegram
         except Exception as e:
             print(f"Erro {sym}: {e}")
             continue
+        time.sleep(0.3)  # pausa pra Blofin não bloquear
 
 print("BOT CAÇADOR BLOFIN INICIADO - LONG + SHORT")
 while True:
