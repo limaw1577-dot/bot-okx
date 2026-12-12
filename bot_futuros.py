@@ -1,4 +1,4 @@
-# BOT CACADOR - BLOFIN - COM TELEGRAM VIA ENV VARS
+# BOT CACADOR - BLOFIN - COM TELEGRAM VIA ENV VARS + LOG VARREDURA
 import time
 import os
 import requests
@@ -192,22 +192,27 @@ def analisar_saida(symbol):
 def rodar():
     symbols = get_symbols_blofin()
     print(f"Varrendo {len(symbols)} moedas - sinais pra Blofin...")
+    sinais_hoje = 0
     for sym in symbols:
         try:
             saida = analisar_saida(sym)
             if saida:
                 print(saida)
                 enviar_telegram(saida)
+                sinais_hoje += 1
                 time.sleep(0.3)
                 continue
             sinal = analisar(sym)
             if sinal:
                 print(sinal)
                 enviar_telegram(sinal)
+                sinais_hoje += 1
         except Exception as e:
             print(f"Erro {sym}: {e}")
             continue
         time.sleep(0.3)
+    # NOVO: mostra que terminou de varrer
+    print(f"✅ Varredura concluida - {len(symbols)} ativos analisados - {sinais_hoje} sinais - {len(posicoes_abertas)} posicoes abertas")
 
 def loop_bot():
     print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT")
