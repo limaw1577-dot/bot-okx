@@ -1,10 +1,27 @@
-# BOT CACADOR - PRA OPERAR NA BLOFIN - COMPLETO FINAL
+# BOT CACADOR - PRA OPERAR NA BLOFIN - COMPLETO FINAL COM PORTA
 # LONG + SHORT | Lateral + Squeeze + Volume + Rompimento + ADX + RSI + MA21
 
 import time
+import os
 import requests
 import pandas as pd
+import threading
+from flask import Flask
 
+# ============ PORTA PRO RENDER NAO RECLAMAR ============
+app = Flask(__name__)
+
+@app.route('/')
+def home():
+    return "BOT BLOFIN RODANDO - 498 MOEDAS"
+
+def rodar_flask():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+
+threading.Thread(target=rodar_flask, daemon=True).start()
+
+# ============ CONFIG ============
 BASE = "https://openapi.blofin.com"
 COOLDOWN_MIN = 120
 MAX_MOVE_24H = 15
@@ -116,82 +133,4 @@ def analisar(symbol):
         return None
     if len(df) >= 96:
         variacao_24h = (close - df['close'].iloc[-96]) / df['close'].iloc[-96] * 100
-        if abs(variacao_24h) > MAX_MOVE_24H:
-            return None
-    if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
-        return None
-    maxima_lateral = lateral['high'].max()
-    minima_lateral = lateral['low'].min()
-    if close > maxima_lateral and close > ma21 and adx_v > 20 and 55 <= rsi_v <= 68:
-        ultimo_sinal[symbol] = time.time()
-        posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': minima_lateral, 'realizou_50': False}
-        return f"INICIO LONG - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Stop: {minima_lateral:.4f} | RSI: {rsi_v:.0f} | ADX: {adx_v:.0f} | Volume {vol_mult:.1f}x"
-    if close < minima_lateral and close < ma21 and adx_v > 20 and 32 <= rsi_v <= 45:
-        ultimo_sinal[symbol] = time.time()
-        posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': maxima_lateral, 'realizou_50': False}
-        return f"INICIO SHORT - {symbol} - OPERAR NA BLOFIN | Entrada: {close:.4f} | Stop: {maxima_lateral:.4f} | RSI: {rsi_v:.0f} | ADX: {adx_v:.0f} | Volume {vol_mult:.1f}x"
-    return None
-
-def analisar_saida(symbol):
-    if symbol not in posicoes_abertas:
-        return None
-    pos = posicoes_abertas[symbol]
-    df = get_klines_blofin(symbol)
-    if df is None or len(df) < 22:
-        return None
-    close = df['close'].iloc[-1]
-    ma21 = df['close'].rolling(21).mean().iloc[-1]
-    vol_atual = df['vol'].iloc[-1]
-    vol_media = df['vol'].tail(20).mean()
-    lado = pos['lado']
-    entrada = pos['entrada']
-    if lado == 'LONG':
-        lucro = (close - entrada) / entrada * 100
-        if close > pos['topo']:
-            pos['topo'] = close
-        if lucro >= 25 and not pos['realizou_50']:
-            pos['realizou_50'] = True
-            return f"REALIZA 50% - {symbol} - BLOFIN | Entrou: {entrada:.4f} | Agora: {close:.4f} | Lucro: +{lucro:.1f}%"
-        queda = (pos['topo'] - close) / pos['topo'] * 100
-        if close < ma21 or queda >= 10 or vol_atual < vol_media * 0.5:
-            del posicoes_abertas[symbol]
-            return f"SAI DE TUDO LONG - {symbol} - BLOFIN | Entrou: {entrada:.4f} | Saiu: {close:.4f} | Lucro: +{lucro:.1f}%"
-    if lado == 'SHORT':
-        lucro = (entrada - close) / entrada * 100
-        if close < pos['fundo']:
-            pos['fundo'] = close
-        if lucro >= 25 and not pos['realizou_50']:
-            pos['realizou_50'] = True
-            return f"REALIZA 50% - {symbol} - BLOFIN | Entrou: {entrada:.4f} | Agora: {close:.4f} | Lucro: +{lucro:.1f}%"
-        subida = (close - pos['fundo']) / pos['fundo'] * 100
-        if close > ma21 or subida >= 10 or vol_atual < vol_media * 0.5:
-            del posicoes_abertas[symbol]
-            return f"SAI DE TUDO SHORT - {symbol} - BLOFIN | Entrou: {entrada:.4f} | Saiu: {close:.4f} | Lucro: +{lucro:.1f}%"
-    return None
-
-def rodar():
-    symbols = get_symbols_blofin()
-    print(f"Varrendo {len(symbols)} moedas - sinais pra Blofin...")
-    for sym in symbols:
-        try:
-            saida = analisar_saida(sym)
-            if saida:
-                print(saida)
-                time.sleep(0.3)
-                continue
-            sinal = analisar(sym)
-            if sinal:
-                print(sinal)
-        except Exception as e:
-            print(f"Erro {sym}: {e}")
-            continue
-        time.sleep(0.3)
-
-print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT")
-while True:
-    try:
-        rodar()
-    except Exception as e:
-        print(f"Erro geral: {e}")
-    print("Aguardando 15min...")
-    time.sleep(900)
+       
