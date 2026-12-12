@@ -1,4 +1,5 @@
-ccxt
+flask
 pandas
 requests
 numpy
+ccxt
