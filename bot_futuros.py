@@ -1,4 +1,4 @@
-# BOT CACADOR - BLOFIN - COMPLETO
+# BOT CACADOR - BLOFIN - COMPLETO - SEM NOTICIA - AFROUXADO
 import time
 import os
 import requests
@@ -21,9 +21,9 @@ app = Flask(__name__)
 def home():
     return "BOT BLOFIN RODANDO - 498 MOEDAS + ARRANQUE"
 BASE = "https://openapi.blofin.com"
-COOLDOWN_MIN = 120
-MAX_MOVE_24H = 70
-VOLUME_MULT = 3.0
+COOLDOWN_MIN = 60
+MAX_MOVE_24H = 85
+VOLUME_MULT = 2.0
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 ultimo_sinal = {}
 posicoes_abertas = {}
@@ -94,32 +94,6 @@ def calc_adx(df, period=14):
     tr = (df['high'] - df['low']).rolling(period).mean()
     dm = abs(df['close'] - df['close'].shift(1)).rolling(period).mean()
     return (dm / tr.replace(0, 0.00001) * 100).fillna(0)
-noticias_cache = {"tempo": 0, "moedas": set()}
-def get_moedas_com_noticia():
-    if time.time() - noticias_cache["tempo"] < 600 and noticias_cache["moedas"]:
-        return noticias_cache["moedas"]
-    moedas = set()
-    try:
-        r = requests.get("https://min-api.cryptocompare.com/data/v2/news/?lang=EN", headers=HEADERS, timeout=10).json()
-        for post in r.get("Data", [])[:30]:
-            cats = post.get("categories", "")
-            for c in cats.split("|"):
-                c = c.strip().upper()
-                if len(c) >= 2 and len(c) <= 6 and c.isalpha():
-                    moedas.add(c + "-USDT")
-    except Exception as e:
-        print("Erro CryptoCompare: " + str(e))
-    try:
-        r2 = requests.get("https://api.coingecko.com/api/v3/search/trending", headers=HEADERS, timeout=10).json()
-        for item in r2.get("coins", [])[:15]:
-            sym = item["item"]["symbol"].upper()
-            moedas.add(sym + "-USDT")
-    except Exception as e:
-        print("Erro trending: " + str(e))
-    noticias_cache["tempo"] = time.time()
-    noticias_cache["moedas"] = moedas
-    print("Noticias + Trending: " + str(len(moedas)) + " moedas quentes")
-    return moedas
 def analisar(symbol):
     df = get_klines_blofin(symbol)
     if df is None or len(df) < 50:
@@ -135,20 +109,11 @@ def analisar(symbol):
     vol_mult = vol_atual / vol_media if vol_media > 0 else 0
     if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
         return None
-    moedas_quentes = get_moedas_com_noticia()
-    tem_noticia = symbol in moedas_quentes
-    if tem_noticia and adx_v > 30 and vol_mult >= 2.5:
-        alav = "5x"
-    else:
-        alav = "3x"
-    if tem_noticia:
-        tag_noticia = "COM NOTICIA"
-    else:
-        tag_noticia = "SEM NOTICIA - ARRANQUE FORTE"
+    alav = "3x"
+    tag_noticia = "SEM NOTICIA - ARRANQUE"
     var_candle = (close - open_candle) / open_candle * 100
-    arranque_long_noticia = tem_noticia and var_candle >= 3 and vol_mult >= 1.5 and close > ma21
-    arranque_long_forte = (not tem_noticia) and var_candle >= 5 and vol_mult >= 2 and close > ma21
-    if arranque_long_noticia or arranque_long_forte:
+    arranque_long = var_candle >= 3 and vol_mult >= 1.2 and close > ma21
+    if arranque_long:
         ultimo_sinal[symbol] = time.time()
         stop_arranque = df['low'].iloc[-1]
         posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': stop_arranque, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': stop_arranque}
@@ -161,9 +126,8 @@ def analisar(symbol):
         msg = msg + " | RSI: " + str(round(rsi_v, 0))
         msg = msg + " | Stop: " + str(round(stop_arranque, 4))
         return msg
-    arranque_short_noticia = tem_noticia and var_candle <= -3 and vol_mult >= 1.5 and close < ma21
-    arranque_short_forte = (not tem_noticia) and var_candle <= -5 and vol_mult >= 2 and close < ma21
-    if arranque_short_noticia or arranque_short_forte:
+    arranque_short = var_candle <= -3 and vol_mult >= 1.2 and close < ma21
+    if arranque_short:
         ultimo_sinal[symbol] = time.time()
         stop_arranque = df['high'].iloc[-1]
         posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': stop_arranque, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': stop_arranque}
@@ -178,12 +142,12 @@ def analisar(symbol):
         return msg
     lateral = df.tail(32)
     range_lateral = (lateral['high'].max() - lateral['low'].min()) / lateral['close'].mean() * 100
-    if range_lateral > 4:
+    if range_lateral > 5:
         return None
     ma20 = df['close'].rolling(20).mean().iloc[-1]
     std = df['close'].rolling(20).std().iloc[-1]
     largura = ((ma20 + 2 * std) - (ma20 - 2 * std)) / ma20 * 100
-    if largura > 3.5:
+    if largura > 4.5:
         return None
     if vol_mult < VOLUME_MULT:
         return None
@@ -193,7 +157,7 @@ def analisar(symbol):
             return None
     maxima_lateral = lateral['high'].max()
     minima_lateral = lateral['low'].min()
-    if close > maxima_lateral and close > ma21 and adx_v > 20 and 55 <= rsi_v <= 68:
+    if close > maxima_lateral and close > ma21 and adx_v > 18 and 50 <= rsi_v <= 70:
         ultimo_sinal[symbol] = time.time()
         posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': minima_lateral, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': minima_lateral}
         msg = "INICIO LONG - " + symbol + " - BLOFIN"
@@ -205,7 +169,7 @@ def analisar(symbol):
         msg = msg + " | ADX: " + str(round(adx_v, 0))
         msg = msg + " | Vol: " + str(round(vol_mult, 1)) + "x"
         return msg
-    if close < minima_lateral and close < ma21 and adx_v > 20 and 32 <= rsi_v <= 45:
+    if close < minima_lateral and close < ma21 and adx_v > 18 and 30 <= rsi_v <= 50:
         ultimo_sinal[symbol] = time.time()
         posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': maxima_lateral, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': maxima_lateral}
         msg = "INICIO SHORT - " + symbol + " - BLOFIN"
