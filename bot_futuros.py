@@ -100,13 +100,15 @@ def get_moedas_com_noticia():
         return noticias_cache["moedas"]
     moedas = set()
     try:
-        r = requests.get("https://cryptopanic.com/api/v1/posts/?auth_token=&public=true&kind=news", headers=HEADERS, timeout=10).json()
-        for post in r.get("results", [])[:30]:
-            for c in post.get("currencies", []):
-                if c.get("code"):
-                    moedas.add(c["code"] + "-USDT")
+        r = requests.get("https://min-api.cryptocompare.com/data/v2/news/?lang=EN", headers=HEADERS, timeout=10).json()
+        for post in r.get("Data", [])[:30]:
+            cats = post.get("categories", "")
+            for c in cats.split("|"):
+                c = c.strip().upper()
+                if len(c) >= 2 and len(c) <= 6 and c.isalpha():
+                    moedas.add(c + "-USDT")
     except Exception as e:
-        print("Erro noticias: " + str(e))
+        print("Erro CryptoCompare: " + str(e))
     try:
         r2 = requests.get("https://api.coingecko.com/api/v3/search/trending", headers=HEADERS, timeout=10).json()
         for item in r2.get("coins", [])[:15]:
