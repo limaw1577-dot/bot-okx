@@ -1,4 +1,4 @@
-# BOT CACADOR - BLOFIN - COMPLETO - SEM NOTICIA - AFROUXADO
+# BOT CACADOR - BLOFIN - COMPLETO - EMA 21/50/200
 import time
 import os
 import requests
@@ -19,11 +19,11 @@ def enviar_telegram(msg):
 app = Flask(__name__)
 @app.route('/')
 def home():
-    return "BOT BLOFIN RODANDO - 498 MOEDAS + ARRANQUE"
+    return "BOT BLOFIN RODANDO - 498 MOEDAS + EMA 21/50/200"
 BASE = "https://openapi.blofin.com"
-COOLDOWN_MIN = 60
+COOLDOWN_MIN = 240
 MAX_MOVE_24H = 85
-VOLUME_MULT = 2.0
+VOLUME_MULT = 1.5
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 ultimo_sinal = {}
 posicoes_abertas = {}
@@ -65,7 +65,7 @@ def get_symbols_blofin():
     if not symbols:
         return ["BTC-USDT", "ETH-USDT", "SOL-USDT", "DOGE-USDT", "XRP-USDT"]
     return symbols
-def get_klines_blofin(instId, limit=100):
+def get_klines_blofin(instId, limit=250):
     url = BASE + "/api/v1/market/candles?instId=" + instId + "&bar=15m&limit=" + str(limit)
     data = get_json_com_retry(url, tentativas=2)
     rows = data.get('data', [])
@@ -96,11 +96,19 @@ def calc_adx(df, period=14):
     return (dm / tr.replace(0, 0.00001) * 100).fillna(0)
 def analisar(symbol):
     df = get_klines_blofin(symbol)
-    if df is None or len(df) < 50:
+    if df is None or len(df) < 210:
         return None
     close = df['close'].iloc[-1]
     open_candle = df['open'].iloc[-1]
-    ma21 = df['close'].rolling(21).mean().iloc[-1]
+    ema21 = df['close'].ewm(span=21, adjust=False).mean()
+    ema50 = df['close'].ewm(span=50, adjust=False).mean()
+    ema200 = df['close'].ewm(span=200, adjust=False).mean()
+    ema21_now = ema21.iloc[-1]
+    ema50_now = ema50.iloc[-1]
+    ema200_now = ema200.iloc[-1]
+    ema21_prev = ema21.iloc[-2]
+    ema50_prev = ema50.iloc[-2]
+    ma21 = ema21_now
     rsi_series = calc_rsi(df)
     rsi_v = rsi_series.iloc[-1]
     adx_v = calc_adx(df).iloc[-1]
@@ -110,9 +118,9 @@ def analisar(symbol):
     if symbol in ultimo_sinal and time.time() - ultimo_sinal[symbol] < COOLDOWN_MIN * 60:
         return None
     alav = "3x"
-    tag_noticia = "SEM NOTICIA - ARRANQUE"
     var_candle = (close - open_candle) / open_candle * 100
-    arranque_long = var_candle >= 3 and vol_mult >= 1.2 and close > ma21
+    # --- ARRANQUE APERTADO 5% + 2x ---
+    arranque_long = var_candle >= 5 and vol_mult >= 2.0 and close > ma21
     if arranque_long:
         ultimo_sinal[symbol] = time.time()
         stop_arranque = df['low'].iloc[-1]
@@ -120,13 +128,12 @@ def analisar(symbol):
         msg = "ARRANQUE LONG - " + symbol + " - BLOFIN"
         msg = msg + " | Entrada: " + str(round(close, 4))
         msg = msg + " | Alav: " + alav
-        msg = msg + " | " + tag_noticia
         msg = msg + " | Vela: " + str(round(var_candle, 1)) + "%"
         msg = msg + " | Vol: " + str(round(vol_mult, 1)) + "x"
         msg = msg + " | RSI: " + str(round(rsi_v, 0))
         msg = msg + " | Stop: " + str(round(stop_arranque, 4))
         return msg
-    arranque_short = var_candle <= -3 and vol_mult >= 1.2 and close < ma21
+    arranque_short = var_candle <= -5 and vol_mult >= 2.0 and close < ma21
     if arranque_short:
         ultimo_sinal[symbol] = time.time()
         stop_arranque = df['high'].iloc[-1]
@@ -134,51 +141,40 @@ def analisar(symbol):
         msg = "ARRANQUE SHORT - " + symbol + " - BLOFIN"
         msg = msg + " | Entrada: " + str(round(close, 4))
         msg = msg + " | Alav: " + alav
-        msg = msg + " | " + tag_noticia
         msg = msg + " | Vela: " + str(round(var_candle, 1)) + "%"
         msg = msg + " | Vol: " + str(round(vol_mult, 1)) + "x"
         msg = msg + " | RSI: " + str(round(rsi_v, 0))
         msg = msg + " | Stop: " + str(round(stop_arranque, 4))
         return msg
-    lateral = df.tail(32)
-    range_lateral = (lateral['high'].max() - lateral['low'].min()) / lateral['close'].mean() * 100
-    if range_lateral > 5:
-        return None
-    ma20 = df['close'].rolling(20).mean().iloc[-1]
-    std = df['close'].rolling(20).std().iloc[-1]
-    largura = ((ma20 + 2 * std) - (ma20 - 2 * std)) / ma20 * 100
-    if largura > 4.5:
-        return None
-    if vol_mult < VOLUME_MULT:
-        return None
+    # --- INICIO - CRUZAMENTO 21 / 50 / 200 ---
     if len(df) >= 96:
         variacao_24h = (close - df['close'].iloc[-96]) / df['close'].iloc[-96] * 100
         if abs(variacao_24h) > MAX_MOVE_24H:
             return None
-    maxima_lateral = lateral['high'].max()
-    minima_lateral = lateral['low'].min()
-    if close > maxima_lateral and close > ma21 and adx_v > 18 and 50 <= rsi_v <= 70:
+    cruzou_cima = ema21_prev <= ema50_prev and ema21_now > ema50_now
+    if cruzou_cima and close > ema200_now and vol_mult >= 1.5 and 40 <= rsi_v <= 70:
         ultimo_sinal[symbol] = time.time()
-        posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': minima_lateral, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': minima_lateral}
+        stop_inicio = df['low'].tail(10).min()
+        posicoes_abertas[symbol] = {'lado': 'LONG', 'entrada': close, 'topo': close, 'stop': stop_inicio, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': stop_inicio}
         msg = "INICIO LONG - " + symbol + " - BLOFIN"
         msg = msg + " | Entrada: " + str(round(close, 4))
         msg = msg + " | Alav: " + alav
-        msg = msg + " | " + tag_noticia
-        msg = msg + " | Stop: " + str(round(minima_lateral, 4))
+        msg = msg + " | Cruzamento 21x50 acima da 200"
+        msg = msg + " | Stop: " + str(round(stop_inicio, 4))
         msg = msg + " | RSI: " + str(round(rsi_v, 0))
-        msg = msg + " | ADX: " + str(round(adx_v, 0))
         msg = msg + " | Vol: " + str(round(vol_mult, 1)) + "x"
         return msg
-    if close < minima_lateral and close < ma21 and adx_v > 18 and 30 <= rsi_v <= 50:
+    cruzou_baixo = ema21_prev >= ema50_prev and ema21_now < ema50_now
+    if cruzou_baixo and close < ema200_now and vol_mult >= 1.5 and 30 <= rsi_v <= 60:
         ultimo_sinal[symbol] = time.time()
-        posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': maxima_lateral, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': maxima_lateral}
+        stop_inicio = df['high'].tail(10).max()
+        posicoes_abertas[symbol] = {'lado': 'SHORT', 'entrada': close, 'fundo': close, 'stop': stop_inicio, 'realizou_50': False, 'alav': alav, 'ultimo_stop_aviso': stop_inicio}
         msg = "INICIO SHORT - " + symbol + " - BLOFIN"
         msg = msg + " | Entrada: " + str(round(close, 4))
         msg = msg + " | Alav: " + alav
-        msg = msg + " | " + tag_noticia
-        msg = msg + " | Stop: " + str(round(maxima_lateral, 4))
+        msg = msg + " | Cruzamento 21x50 abaixo da 200"
+        msg = msg + " | Stop: " + str(round(stop_inicio, 4))
         msg = msg + " | RSI: " + str(round(rsi_v, 0))
-        msg = msg + " | ADX: " + str(round(adx_v, 0))
         msg = msg + " | Vol: " + str(round(vol_mult, 1)) + "x"
         return msg
     return None
@@ -190,16 +186,6 @@ def analisar_saida(symbol):
     if df is None or len(df) < 22:
         return None
     close = df['close'].iloc[-1]
-    ma21 = df['close'].rolling(21).mean().iloc[-1]
-    ma9 = df['close'].rolling(9).mean().iloc[-1]
-    rsi_series = calc_rsi(df)
-    rsi_v = rsi_series.iloc[-1]
-    rsi_prev = rsi_series.iloc[-2]
-    adx_series = calc_adx(df)
-    adx_v = adx_series.iloc[-1]
-    adx_prev = adx_series.iloc[-2]
-    vol_atual = df['vol'].iloc[-1]
-    vol_media = df['vol'].tail(20).mean()
     lado = pos['lado']
     entrada = pos['entrada']
     if lado == 'LONG':
@@ -230,34 +216,13 @@ def analisar_saida(symbol):
                     msg = msg + " | Lucro travado, deixa correr"
                     return msg
         perdeu_stop = close <= pos['stop']
-        perdeu_ma21 = close < ma21
-        perdeu_ma9 = close < ma9
-        rsi_fraco = rsi_v < rsi_prev and rsi_v < 55
-        adx_fraco = adx_v < adx_prev and adx_v < 22
-        queda = (pos['topo'] - close) / pos['topo'] * 100
-        if pos['realizou_50'] and perdeu_stop and perdeu_ma21:
+        if perdeu_stop:
             del posicoes_abertas[symbol]
             msg = "SAI DE TUDO LONG - " + symbol + " - BLOFIN"
             msg = msg + " | Entrou: " + str(round(entrada, 4))
             msg = msg + " | Saiu: " + str(round(close, 4))
-            msg = msg + " | Lucro: +" + str(round(lucro, 1)) + "%"
-            msg = msg + " | Motivo: Perdeu stop + MA21"
-            return msg
-        if pos['realizou_50'] and queda >= 5 and rsi_fraco and adx_fraco:
-            del posicoes_abertas[symbol]
-            msg = "SAI DE TUDO LONG - " + symbol + " - BLOFIN"
-            msg = msg + " | Entrou: " + str(round(entrada, 4))
-            msg = msg + " | Saiu: " + str(round(close, 4))
-            msg = msg + " | Lucro: +" + str(round(lucro, 1)) + "%"
-            msg = msg + " | Motivo: Topo + RSI + ADX fracos"
-            return msg
-        if not pos['realizou_50'] and perdeu_ma21 and perdeu_ma9:
-            del posicoes_abertas[symbol]
-            msg = "SAI DE TUDO LONG - " + symbol + " - BLOFIN"
-            msg = msg + " | Entrou: " + str(round(entrada, 4))
-            msg = msg + " | Saiu: " + str(round(close, 4))
-            msg = msg + " | Lucro: +" + str(round(lucro, 1)) + "%"
-            msg = msg + " | Motivo: Perdeu MA21 + MA9, nao pagou"
+            msg = msg + " | Lucro: " + str(round(lucro, 1)) + "%"
+            msg = msg + " | Motivo: Perdeu stop"
             return msg
     if lado == 'SHORT':
         lucro = (entrada - close) / entrada * 100
@@ -287,34 +252,13 @@ def analisar_saida(symbol):
                     msg = msg + " | Lucro travado, deixa correr"
                     return msg
         perdeu_stop = close >= pos['stop']
-        perdeu_ma21 = close > ma21
-        perdeu_ma9 = close > ma9
-        rsi_fraco = rsi_v > rsi_prev and rsi_v > 45
-        adx_fraco = adx_v < adx_prev and adx_v < 22
-        subida = (close - pos['fundo']) / pos['fundo'] * 100
-        if pos['realizou_50'] and perdeu_stop and perdeu_ma21:
+        if perdeu_stop:
             del posicoes_abertas[symbol]
             msg = "SAI DE TUDO SHORT - " + symbol + " - BLOFIN"
             msg = msg + " | Entrou: " + str(round(entrada, 4))
             msg = msg + " | Saiu: " + str(round(close, 4))
-            msg = msg + " | Lucro: +" + str(round(lucro, 1)) + "%"
-            msg = msg + " | Motivo: Perdeu stop + MA21"
-            return msg
-        if pos['realizou_50'] and subida >= 5 and rsi_fraco and adx_fraco:
-            del posicoes_abertas[symbol]
-            msg = "SAI DE TUDO SHORT - " + symbol + " - BLOFIN"
-            msg = msg + " | Entrou: " + str(round(entrada, 4))
-            msg = msg + " | Saiu: " + str(round(close, 4))
-            msg = msg + " | Lucro: +" + str(round(lucro, 1)) + "%"
-            msg = msg + " | Motivo: Fundo + RSI + ADX fracos"
-            return msg
-        if not pos['realizou_50'] and perdeu_ma21 and perdeu_ma9:
-            del posicoes_abertas[symbol]
-            msg = "SAI DE TUDO SHORT - " + symbol + " - BLOFIN"
-            msg = msg + " | Entrou: " + str(round(entrada, 4))
-            msg = msg + " | Saiu: " + str(round(close, 4))
-            msg = msg + " | Lucro: +" + str(round(lucro, 1)) + "%"
-            msg = msg + " | Motivo: Perdeu MA21 + MA9, nao pagou"
+            msg = msg + " | Lucro: " + str(round(lucro, 1)) + "%"
+            msg = msg + " | Motivo: Perdeu stop"
             return msg
     return None
 def rodar():
@@ -341,8 +285,8 @@ def rodar():
         time.sleep(0.3)
     print("Varredura concluida - " + str(len(symbols)) + " ativos - " + str(sinais_hoje) + " sinais - " + str(len(posicoes_abertas)) + " posicoes abertas")
 def loop_bot():
-    print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT + ARRANQUE")
-    enviar_telegram("BOT LIGADO - Varrendo 498 moedas - LONG + SHORT + ARRANQUE - BLOFIN")
+    print("BOT CACADOR BLOFIN INICIADO - LONG + SHORT + EMA 21/50/200")
+    enviar_telegram("BOT LIGADO - Varrendo 498 moedas - INICIO 21/50/200 + ARRANQUE - BLOFIN")
     while True:
         try:
             rodar()
