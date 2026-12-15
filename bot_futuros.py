@@ -57,6 +57,9 @@ def busca_moedas():
                 url = base + termo
                 r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
                 if r.status_code != 200:
+                    print("Busca bloqueada")
+                    print(r.status_code)
+                    time.sleep(3)
                     continue
                 dados = r.json().get("pairs", [])
                 for p in dados:
@@ -93,7 +96,9 @@ def busca_moedas():
                                         todas.append(item)
                     except:
                         continue
+                time.sleep(2)
             except:
+                time.sleep(2)
                 continue
         vistos = {}
         for m in todas:
@@ -150,6 +155,7 @@ def verificar_saida():
         try:
             info = posicoes[simbolo]
             preco_atual = preco_do_pool(info["chain"], info["pair"])
+            time.sleep(3)
             if preco_atual is None:
                 continue
             if preco_atual <= 0:
@@ -157,8 +163,6 @@ def verificar_saida():
             entrada = info["entrada"]
             qtd = info["qtd"]
             valor_entrada = info["valor"]
-            alvo = info["alvo"]
-            stop = info["stop"]
             pnl = preco_atual - entrada
             pnl_pct = pnl / entrada * 100
             print("CHECK")
@@ -197,7 +201,7 @@ def main():
     txt1 = txt1 + "🎯 Alvo: +8%\n"
     txt1 = txt1 + "🛑 Stop: -5%\n"
     txt1 = txt1 + "📊 Max: 3 moedas por vez\n"
-    txt1 = txt1 + "⏰ Checando a cada 1 min"
+    txt1 = txt1 + "⏰ Checando a cada 2 min"
     enviar_msg(txt1)
     while True:
         try:
@@ -240,7 +244,7 @@ def main():
                     texto = texto + "💰 Capital restante: $" + str(round(capital, 2))
                     enviar_msg(texto)
                     time.sleep(2)
-            time.sleep(60)
+            time.sleep(120)
         except Exception as e:
             print("Erro loop")
             print(e)
