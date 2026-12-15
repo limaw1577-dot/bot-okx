@@ -31,26 +31,42 @@ def enviar_msg(msg):
     try:
         url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
         r = requests.post(url, json={"chat_id": CHAT_ID, "text": msg}, timeout=15)
-        print(f"TELEGRAM RESPOSTA: {r.status_code} - {r.text[:300]}", flush=True)
+        print(f"TELEGRAM RESPOSTA: {r.status_code}", flush=True)
     except Exception as e:
         print(f"Erro telegram: {e}", flush=True)
 
 def busca_moedas():
     try:
-        url = "https://api.dexscreener.com/latest/dex/search?q=solana"
-        r = requests.get(url, timeout=15)
-        dados = r.json().get("pairs", [])[:20]
-        lista = []
-        for p in dados:
+        # Busca em várias palavras pra não ficar só em SOL parado
+        todas = []
+        for termo in ["solana", "BONK", "WIF", "PEPE", "DOGE"]:
             try:
-                vol = float(p.get("volume", {}).get("h24", 0) or 0)
-                liq = float(p.get("liquidity", {}).get("usd", 0) or 0)
-                var = float(p.get("priceChange", {}).get("h1", 0) or 0)
-                # FILTRO AFROUXADO PRA ACHAR MAIS MOEDA
-                if vol > 10000 and liq > 5000 and var > 1:
-                    lista.append({"simbolo": p.get("baseToken", {}).get("symbol", "?"), "preco": float(p.get("priceUsd", 0) or 0), "variacao": var, "volume": vol})
+                url = f"https://api.dexscreener.com/latest/dex/search?q={termo}"
+                r = requests.get(url, timeout=15)
+                dados = r.json().get("pairs", [])
+                for p in dados:
+                    try:
+                        vol = float(p.get("volume", {}).get("h24", 0) or 0)
+                        liq = float(p.get("liquidity", {}).get("usd", 0) or 0)
+                        var = float(p.get("priceChange", {}).get("h1", 0) or 0)
+                        simbolo = p.get("baseToken", {}).get("symbol", "?")
+                        preco = float(p.get("priceUsd", 0) or 0)
+                        # SEM filtro de variação, só volume e liquidez
+                        if vol > 10000 and liq > 5000 and preco > 0:
+                            todas.append({"simbolo": simbolo, "preco": preco, "variacao": var, "volume": vol})
+                    except:
+                        continue
             except:
                 continue
+        # Tira duplicada e pega as 5 com maior volume
+        vistos = {}
+        for m in todas:
+            if m["simbolo"] not in vistos or m["volume"] > vistos[m["simbolo"]]["volume"]:
+                vistos[m["simbolo"]] = m
+        lista = sorted(vistos.values(), key=lambda x: x["volume"], reverse=True)[:5]
+        print(f"Busca achou {len(todas)} no total, filtradas {len(lista)}", flush=True)
+        for m in lista:
+            print(f"  - {m['simbolo']} vol ${m['volume']:.0f} var {m['variacao']:.2f}%", flush=True)
         return lista
     except Exception as e:
         print(f"Erro busca: {e}", flush=True)
@@ -82,7 +98,6 @@ def verificar_saida():
 def main():
     global capital
     print("=== BOT INICIANDO ===", flush=True)
-    print(f"TOKEN existe? {bool(TOKEN)} CHAT_ID={CHAT_ID}", flush=True)
     enviar_msg(f"🤖 ROBO DE MENTIRINHA V2 - FOLGADO LIGADO\nCapital inicial: ${capital:.2f}\nAguardando oportunidades...")
     while True:
         try:
@@ -106,7 +121,7 @@ def main():
                     print(f"COMPROU {m['simbolo']}", flush=True)
                     time.sleep(2)
             else:
-                print("Sem compra agora - sem capital ou ja tem 3 posicoes", flush=True)
+                print("Sem compra agora", flush=True)
             time.sleep(60)
         except Exception as e:
             print(f"Erro no loop principal: {e}", flush=True)
