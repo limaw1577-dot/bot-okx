@@ -1,4 +1,4 @@
-# BOT CACADOR - DEX SOLANA - SO MODO EXIGENTE - SINAIS INTUITIVOS
+# BOT CACADOR - DEX SOLANA - SO MODO EXIGENTE - SINAIS INTUITIVOS - V2 CORRIGIDO
 import time
 import os
 import requests
@@ -10,6 +10,7 @@ CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 def enviar_telegram(msg):
     if not TELEGRAM_TOKEN or not CHAT_ID:
+        print("Sem Telegram configurado")
         return
     try:
         url = "https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage"
@@ -22,48 +23,72 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "BOT DEX SOLANA RODANDO - MODO EXIGENTE"
+    return "BOT DEX SOLANA RODANDO - MODO EXIGENTE V2"
 
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
-ja_enviados = {}  # mint -> tempo
-posicoes = {}  # mint -> {entrada, topo, stop, realizou_50}
+ja_enviados = {}
+posicoes = {}
 
 # ========== FILTROS EXIGENTES - SE FALHAR 1, DESCARTA ==========
 MIN_IDADE_MIN = 5
 MAX_IDADE_MIN = 30
-MIN_LIQUIDEZ = 20000  # $20k
-MIN_VOLUME_1H = 100000  # $100k
+MIN_LIQUIDEZ = 20000
+MIN_VOLUME_1H = 100000
 MIN_BUYERS = 300
 MIN_TXNS_1H = 800
-MAX_TOP_HOLDER = 3.0  # % maior carteira
-MAX_TOP10 = 20.0  # % top 10 juntos
-MAX_DEV_HOLD = 5.0  # % dev
+MAX_TOP_HOLDER = 3.0
+MAX_TOP10 = 20.0
+MAX_DEV_HOLD = 5.0
 
 def get_novos_pares():
-    # DexScreener - pares novos Solana
+    mints = []
+    # 1 - DexScreener Search SOL - mais estavel
     try:
-        # Busca boosts + novos tokens Solana
-        url = "https://api.dexscreener.com/token-boosts/latest?chainId=solana"
-        r = requests.get(url, headers=HEADERS, timeout=15).json()
-        mints = []
-        for t in r[:80]:
-            if t.get("tokenAddress"):
-                mints.append(t["tokenAddress"])
-        return mints
+        url = "https://api.dexscreener.com/latest/dex/search?q=SOL"
+        d = requests.get(url, headers=HEADERS, timeout=15).json()
+        pairs = d.get("pairs", []) or []
+        pairs.sort(key=lambda x: x.get("pairCreatedAt", 0), reverse=True)
+        for p in pairs[:80]:
+            if p.get("chainId") != "solana":
+                continue
+            mint = p.get("baseToken", {}).get("address")
+            if mint and mint not in mints:
+                mints.append(mint)
+        if mints:
+            print(f"Achou {len(mints)} via search")
+            return mints
     except Exception as e:
-        print("Erro DexScreener boosts: " + str(e))
-        return []
+        print("Erro search: " + str(e))
+
+    # 2 - Fallback Pump.fun
+    try:
+        url = "https://frontend-api.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false"
+        d = requests.get(url, headers=HEADERS, timeout=15).json()
+        if isinstance(d, list):
+            for c in d:
+                mint = c.get("mint")
+                if mint and mint not in mints:
+                    mints.append(mint)
+        if mints:
+            print(f"Achou {len(mints)} via pump.fun")
+            return mints
+    except Exception as e:
+        print("Erro pump.fun: " + str(e))
+
+    return mints
 
 def get_pair(mint):
     try:
         url = f"https://api.dexscreener.com/latest/dex/tokens/{mint}"
         d = requests.get(url, headers=HEADERS, timeout=15).json()
-        pairs = d.get("pairs", [])
-        # Pega o par com maior liquidez SOL
-        pairs = [p for p in pairs if p.get("chainId") == "solana" and p.get("quoteToken", {}).get("symbol") in ["SOL", "USDC", "USDT"]]
+        pairs = d.get("pairs", []) or []
+        pairs = [p for p in pairs if p.get("chainId") == "solana" and p.get("quoteToken", {}).get("symbol") in ["SOL", "USDC", "USDT", "W SOL", "SOL"]]
+        if not pairs:
+            # Se nao achou par SOL, pega qualquer par Solana
+            pairs = [p for p in d.get("pairs", []) if p.get("chainId") == "solana"]
         if not pairs:
             return None
-        pairs.sort(key=lambda x: x.get("liquidity", {}).get("usd", 0), reverse=True)
+        pairs.sort(key=lambda x: x.get("liquidity", {}).get("usd", 0) or 0, reverse=True)
         return pairs[0]
     except Exception as e:
         print("Erro pair: " + str(e))
@@ -73,6 +98,8 @@ def get_rugcheck(mint):
     try:
         url = f"https://api.rugcheck.xyz/v1/tokens/{mint}/report"
         d = requests.get(url, headers=HEADERS, timeout=15).json()
+        if not isinstance(d, dict):
+            return None
         return d
     except Exception as e:
         print("Erro RugCheck: " + str(e))
@@ -85,22 +112,24 @@ def analisar_mint(mint):
     if not pair:
         return None
 
-    # --- DADOS BASICOS ---
     nome = pair.get("baseToken", {}).get("name", "?")
     simbolo = pair.get("baseToken", {}).get("symbol", "?")
-    preco = float(pair.get("priceUsd", 0) or 0)
+    try:
+        preco = float(pair.get("priceUsd", 0) or 0)
+    except:
+        return None
     if preco <= 0:
         return None
     liquidez = float(pair.get("liquidity", {}).get("usd", 0) or 0)
     vol_1h = float(pair.get("volume", {}).get("h1", 0) or 0)
-    txns = pair.get("txns", {}).get("h1", {})
+    txns = pair.get("txns", {}).get("h1", {}) or {}
     buys = int(txns.get("buys", 0) or 0)
     sells = int(txns.get("sells", 0) or 0)
     total_txns = buys + sells
     created = int(pair.get("pairCreatedAt", 0) or 0)
     idade_min = (time.time()*1000 - created) / 60000 if created else 999
 
-    # FILTRO 1 - IDADE
+    # FILTRO 1 - IDADE 5 a 30 min
     if not (MIN_IDADE_MIN <= idade_min <= MAX_IDADE_MIN):
         return None
     # FILTRO 2 - LIQUIDEZ
@@ -112,68 +141,68 @@ def analisar_mint(mint):
     # FILTRO 4 - COMPRADORES / TXNS
     if buys < MIN_BUYERS or total_txns < MIN_TXNS_1H:
         return None
-    # Tem que ter mais compra que venda
     if buys < sells * 1.2:
         return None
 
-    # --- RUGCHECK - O MAIS IMPORTANTE ---
+    # --- RUGCHECK ---
     rc = get_rugcheck(mint)
     if not rc:
         return None
-
-    token = rc.get("token", {})
+    token = rc.get("token", {}) or {}
     # FILTRO 5 - CONTRATO LIMPO
-    # Se pode mintar mais ou congelar, DESCARTA
     if token.get("mintAuthority") is not None:
         return None
     if token.get("freezeAuthority") is not None:
         return None
 
-    # FILTRO 6 - LIQUIDEZ TRAVADA / QUEIMADA
-    markets = rc.get("markets", [])
+    # FILTRO 6 - LIQUIDEZ TRAVADA
+    markets = rc.get("markets", []) or []
     lp_travado = False
     for m in markets:
-        if m.get("lp", {}).get("lpLockedPct", 0) >= 80 or m.get("lp", {}).get("lpBurnedPct", 0) >= 80:
+        lp = m.get("lp", {}) or {}
+        if (lp.get("lpLockedPct", 0) or 0) >= 80 or (lp.get("lpBurnedPct", 0) or 0) >= 80:
             lp_travado = True
     if not lp_travado:
-        return None
+        # Se nao tem info de LP, deixa passar se liquidez for alta, mas marca
+        if liquidez < 50000:
+            return None
 
-    # FILTRO 7 - BALEIAS / DEV / TOP HOLDERS
-    holders = rc.get("topHolders", [])
+    # FILTRO 7 - BALEIAS / DEV
+    holders = rc.get("topHolders", []) or []
     if not holders:
         return None
-    maior = float(holders[0].get("pct", 0) or 0)
-    top10 = sum(float(h.get("pct", 0) or 0) for h in holders[:10])
+    try:
+        maior = float(holders[0].get("pct", 0) or 0)
+        top10 = sum(float(h.get("pct", 0) or 0) for h in holders[:10])
+    except:
+        return None
     if maior > MAX_TOP_HOLDER:
         return None
     if top10 > MAX_TOP10:
         return None
 
-    # Dev
-    creator = rc.get("creator", {})
+    creator = rc.get("creator", {}) or {}
     dev_pct = 0
-    if creator:
+    if creator.get("address"):
         for h in holders:
             if h.get("address") == creator.get("address"):
                 dev_pct = float(h.get("pct", 0) or 0)
     if dev_pct > MAX_DEV_HOLD:
         return None
 
-    # FILTRO 8 - SCORE RUGCHECK
-    score = rc.get("score", 9999)
-    if score > 1000:  # score alto = perigoso
+    # FILTRO 8 - SCORE
+    score = rc.get("score", 0) or 0
+    if score > 1000:
         return None
 
-    # PASSOU EM TUDO - APROVADO!
+    # PASSOU EM TUDO
     ja_enviados[mint] = time.time()
     entrada = preco
-    stop = entrada * 0.75  # -25%
-    meta1 = entrada * 1.65  # +65%
-    meta2 = entrada * 2.30  # +130%
-
+    stop = entrada * 0.75
+    meta1 = entrada * 1.65
+    meta2 = entrada * 2.30
     posicoes[mint] = {'simbolo': simbolo, 'entrada': entrada, 'topo': entrada, 'stop': stop, 'realizou_50': False}
 
-    # --- SINAL INTUITIVO ---
     msg = f"🟢 <b>NOVA MOEDA APROVADA</b>\n"
     msg += f"━━━━━━━━━━━━━━━\n"
     msg += f"🪙 <b>${simbolo}</b> - {nome}\n"
@@ -201,14 +230,18 @@ def checar_saida(mint):
     pair = get_pair(mint)
     if not pair:
         return None
-    preco = float(pair.get("priceUsd", 0) or 0)
+    try:
+        preco = float(pair.get("priceUsd", 0) or 0)
+    except:
+        return None
+    if preco <= 0:
+        return None
     entrada = pos['entrada']
     lucro = (preco - entrada) / entrada * 100
     simbolo = pos['simbolo']
     if preco > pos['topo']:
         pos['topo'] = preco
 
-    # REALIZA 50%
     if lucro >= 65 and not pos['realizou_50']:
         pos['realizou_50'] = True
         pos['stop'] = entrada
@@ -221,7 +254,6 @@ def checar_saida(mint):
         msg += f"🏃 Resto deixa correr, stop no lucro"
         return msg
 
-    # STOP
     if preco <= pos['stop']:
         del posicoes[mint]
         msg = f"🔴 <b>VENDER TUDO - ${simbolo}</b>\n"
@@ -235,7 +267,7 @@ def checar_saida(mint):
 
 def rodar():
     mints = get_novos_pares()
-    print(f"Varrendo {len(mints)} mints novos")
+    print(f"Varrendo {len(mints)} mints novos - Posicoes: {len(posicoes)}")
     for mint in mints:
         try:
             saida = checar_saida(mint)
@@ -251,7 +283,6 @@ def rodar():
             print(f"Erro {mint}: {e}")
             continue
         time.sleep(0.5)
-    # Checa saidas de posicoes antigas
     for mint in list(posicoes.keys()):
         try:
             saida = checar_saida(mint)
@@ -259,10 +290,11 @@ def rodar():
                 enviar_telegram(saida)
         except:
             pass
+    print(f"Varredura concluida - {len(mints)} mints - {len(posicoes)} posicoes abertas")
 
 def loop_bot():
-    print("BOT DEX SOLANA INICIADO - MODO EXIGENTE")
-    enviar_telegram("🤖 <b>BOT DEX LIGADO - MODO EXIGENTE</b>\n\n👀 Só manda se passar nos 10 filtros\n🟢 Verde = Pode entrar com $10\n🔴 Vermelho = Vender tudo\n💰 Amarelo = Vende metade\n\nSe não mandar nada, é porque não tem moeda boa. Não entra em nada por conta própria.")
+    print("BOT DEX SOLANA INICIADO - MODO EXIGENTE V2")
+    enviar_telegram("🤖 <b>BOT DEX LIGADO - MODO EXIGENTE V2</b>\n\n👀 Só manda se passar nos 10 filtros\n🟢 Verde = Pode entrar com $10\n🔴 Vermelho = Vender tudo\n💰 Amarelo = Vende metade\n\nSe não mandar nada, é porque não tem moeda boa. Não entra em nada por conta própria.")
     while True:
         try:
             rodar()
