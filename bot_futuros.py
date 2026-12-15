@@ -5,6 +5,21 @@ import threading
 from datetime import datetime
 from flask import Flask
 app = Flask(__name__)
+KP = "pairs"
+KT = "tokenAddress"
+KC = "chainId"
+KV = "volume"
+KL = "liquidity"
+KPC = "priceChange"
+KBT = "baseToken"
+KS = "symbol"
+KPR = "priceUsd"
+KPA = "pairAddress"
+KA = "address"
+KH = "h24"
+KU = "usd"
+K5 = "m5"
+K1 = "h1"
 @app.route("/")
 def home():
     return "ROBO LIGADO"
@@ -52,20 +67,20 @@ def fmt(p):
     return s
 def extrai(p):
     try:
-        v = p.get("volume", {})
-        vol = float(v.get("h24", 0) or 0)
-        li = p.get("liquidity", {})
-        liq = float(li.get("usd", 0) or 0)
-        pc = p.get("priceChange", {})
-        v5 = float(pc.get("m5", 0) or 0)
-        v1 = float(pc.get("h1", 0) or 0)
-        v24 = float(pc.get("h24", 0) or 0)
-        bt = p.get("baseToken", {})
-        sim = bt.get("symbol", "?").upper()
-        preco = float(p.get("priceUsd", 0) or 0)
-        pair = p.get("pairAddress", "")
-        chain = p.get("chainId", "?")
-        tok = bt.get("address", "")
+        v = p.get(KV, {})
+        vol = float(v.get(KH, 0) or 0)
+        li = p.get(KL, {})
+        liq = float(li.get(KU, 0) or 0)
+        pc = p.get(KPC, {})
+        v5 = float(pc.get(K5, 0) or 0)
+        v1 = float(pc.get(K1, 0) or 0)
+        v24 = float(pc.get(KH, 0) or 0)
+        bt = p.get(KBT, {})
+        sim = bt.get(KS, "?").upper()
+        preco = float(p.get(KPR, 0) or 0)
+        pair = p.get(KPA, "")
+        chain = p.get(KC, "?")
+        tok = bt.get(KA, "")
         if vol < 50000:
             return None
         if liq < 20000:
@@ -101,7 +116,7 @@ def busca():
                 if isinstance(boosts, list):
                     for b in boosts[:10]:
                         try:
-                            tok = b.get("tokenAddress", "")
+                            tok = b.get(KT, "")
                             if tok == "":
                                 continue
                             up = "https://api.dexscreener.com/latest/dex/tokens/" + tok
@@ -109,7 +124,8 @@ def busca():
                             time.sleep(2)
                             if rp.status_code != 200:
                                 continue
-                            pares = rp.json().get("pairs", [])
+                            dj = rp.json()
+                            pares = dj.get(KP, [])
                             for p in pares:
                                 it = extrai(p)
                                 if it:
@@ -127,7 +143,7 @@ def busca():
                 if isinstance(profs, list):
                     for b in profs[:10]:
                         try:
-                            tok = b.get("tokenAddress", "")
+                            tok = b.get(KT, "")
                             if tok == "":
                                 continue
                             up = "https://api.dexscreener.com/latest/dex/tokens/" + tok
@@ -135,7 +151,8 @@ def busca():
                             time.sleep(2)
                             if rp.status_code != 200:
                                 continue
-                            pares = rp.json().get("pairs", [])
+                            dj = rp.json()
+                            pares = dj.get(KP, [])
                             for p in pares:
                                 it = extrai(p)
                                 if it:
@@ -152,7 +169,8 @@ def busca():
                 if r.status_code != 200:
                     time.sleep(3)
                     continue
-                dados = r.json().get("pairs", [])
+                dj = r.json()
+                dados = dj.get(KP, [])
                 for p in dados:
                     it = extrai(p)
                     if it:
@@ -199,79 +217,9 @@ def preco_pool(chain, pair):
             if r.status_code == 429:
                 time.sleep(15)
             return None
-        dados = r.json()
-        pares = dados.get("pairs", [])
+        dj = r.json()
+        pares = dj.get(KP, [])
         if not pares:
             return None
         primeiro = pares[0]
-        preco = float(primeiro.get("priceUsd", 0) or 0)
-        return preco
-    except Exception as e:
-        print("Erro preco")
-        print(e)
-        return None
-def verifica():
-    global capital
-    for sim in list(posicoes.keys()):
-        try:
-            info = posicoes[sim]
-            atual = preco_pool(info["chain"], info["pair"])
-            time.sleep(3)
-            if atual is None:
-                continue
-            if atual <= 0:
-                continue
-            entrada = info["entrada"]
-            qtd = info["qtd"]
-            val_ent = info["valor"]
-            pnl = atual - entrada
-            pnl_pct = pnl / entrada * 100
-            print("CHECK")
-            print(sim)
-            print(pnl_pct)
-            if pnl_pct >= 8 or pnl_pct <= -5:
-                venda = qtd * atual
-                capital = capital + venda
-                lucro = venda - val_ent
-                if lucro > 0:
-                    titulo = "✅ VENDA COM LUCRO - " + sim
-                    emoji = "📈"
-                else:
-                    titulo = "🛑 VENDA COM STOP - " + sim
-                    emoji = "📉"
-                t = titulo + "\n"
-                t = t + "━━━━━━━━━━━━━━\n"
-                t = t + "🌐 Rede: " + info["chain"] + "\n"
-                t = t + "💰 Entrada: $" + fmt(entrada) + "\n"
-                t = t + "💰 Saida: $" + fmt(atual) + "\n"
-                t = t + emoji + " PNL: "
-                t = t + str(round(pnl_pct, 2)) + "%\n"
-                t = t + "💵 Lucro trade: $"
-                t = t + str(round(lucro, 2)) + "\n"
-                t = t + "━━━━━━━━━━━━━━\n"
-                t = t + "💰 Capital agora: $"
-                t = t + str(round(capital, 2))
-                enviar(t)
-                del posicoes[sim]
-        except Exception as e:
-            print("Erro saida")
-            print(e)
-def main():
-    global capital
-    print("BOT INICIANDO")
-    t1 = "🤖 ROBO EXPLORADOR LIGADO\n"
-    t1 = t1 + "━━━━━━━━━━━━━━\n"
-    t1 = t1 + "💰 Capital: $100.00\n"
-    t1 = t1 + "💵 Por trade: $20.00\n"
-    t1 = t1 + "🎯 Alvo: +8%\n"
-    t1 = t1 + "🛑 Stop: -5%\n"
-    t1 = t1 + "🌐 Todas as redes\n"
-    t1 = t1 + "📊 Vol 50k Liq 20k\n"
-    t1 = t1 + "🔥 Alta 24h +20% ou 5min +5%\n"
-    t1 = t1 + "📊 Max: 3 moedas por vez\n"
-    t1 = t1 + "⏰ Checando a cada 90s"
-    enviar(t1)
-    while True:
-        try:
-            print("Ciclo")
-            print(datetime.now
+        preco = float(primeiro
