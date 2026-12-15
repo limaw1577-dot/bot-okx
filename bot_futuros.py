@@ -1,111 +1,112 @@
-# ROBO PAPER TRADING V2 - FOLGADO - COM PORTA PRO RENDER
 import requests, time, os, threading
 from datetime import datetime
 from flask import Flask
 
-# --- Remendo pra Render não reclamar da porta ---
 app = Flask(__name__)
-@app.route('/')
+
+@app.route("/")
 def home():
-    return "Robo ligado!"
-def roda_site():
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
-threading.Thread(target=roda_site, daemon=True).start()
-# ------------------------------------------------
+    return "ROBO LIGADO", 200
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
-CHAT_ID = os.getenv("CHAT_ID")
+TOKEN = os.environ.get("TOKEN")
+CHAT_ID = os.environ.get("CHAT_ID")
+CAPITAL_INICIAL = 1000.0
+capital = CAPITAL_INICIAL
+posicoes = {}
 
-MAX_COMPRA = 10.0
-MAX_POR_DIA = 5
-TAKE_PROFIT = 0.30
-STOP_LOSS = -0.20
-TEMPO_MAX_MIN = 15
-MIN_VOLUME_1H = 50000
-MIN_COMPRADORES = 150
-MIN_LIQUIDEZ = 10000
-
-compras_hoje = 0
-ultimo_dia = datetime.now().day
-posicao = None
-compradas_hoje = set()
-
-def manda_telegram(msg):
+def enviar_msg(msg):
+    print(f"TENTANDO ENVIAR TELEGRAM... TOKEN existe? {bool(TOKEN)} CHAT_ID={CHAT_ID}", flush=True)
     try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-        requests.post(url, json={"chat_id": CHAT_ID, "text": msg}, timeout=10)
+        url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+        r = requests.post(url, json={"chat_id": CHAT_ID, "text": msg}, timeout=15)
+        print(f"TELEGRAM RESPOSTA: {r.status_code} - {r.text[:300]}", flush=True)
     except Exception as e:
-        print("Erro telegram:", e)
+        print(f"Erro telegram: {e}", flush=True)
 
 def busca_moedas():
     try:
-        url = "https://api.dexscreener.com/latest/dex/search?q=SOL"
-        r = requests.get(url, timeout=15).json()
-        return r.get("pairs", [])[:50]
-    except:
+        url = "https://api.dexscreener.com/latest/dex/search?q=solana"
+        r = requests.get(url, timeout=15)
+        dados = r.json().get("pairs", [])[:20]
+        lista = []
+        for p in dados:
+            try:
+                vol = float(p.get("volume", {}).get("h24", 0) or 0)
+                liq = float(p.get("liquidity", {}).get("usd", 0) or 0)
+                var = float(p.get("priceChange", {}).get("h1", 0) or 0)
+                if vol > 50000 and liq > 20000 and var > 2:
+                    lista.append({
+                        "simbolo": p.get("baseToken", {}).get("symbol", "?"),
+                        "preco": float(p.get("priceUsd", 0) or 0),
+                        "variacao": var,
+                        "volume": vol
+                    })
+            except:
+                continue
+        return lista
+    except Exception as e:
+        print(f"Erro busca: {e}", flush=True)
         return []
 
-def passa_filtro(pair):
-    try:
-        vol = float(pair.get("volume", {}).get("h1", 0))
-        liq = float(pair.get("liquidity", {}).get("usd", 0))
-        compradores = int(pair.get("txns", {}).get("h1", {}).get("buys", 0))
-        mint = pair["baseToken"]["address"]
-        idade_min = (time.time() - pair.get("pairCreatedAt", 0)/1000) / 60
-        if mint in compradas_hoje: return False
-        if vol < MIN_VOLUME_1H: return False
-        if liq < MIN_LIQUIDEZ: return False
-        if compradores < MIN_COMPRADORES: return False
-        if idade_min < 1 or idade_min > 120: return False
-        return True
-    except:
-        return False
+def verificar_saida():
+    global capital
+    for simbolo in list(posicoes.keys()):
+        try:
+            url = f"https://api.dexscreener.com/latest/dex/search?q={simbolo}"
+            r = requests.get(url, timeout=15)
+            pairs = r.json().get("pairs", [])
+            if not pairs:
+                continue
+            preco_atual = float(pairs[0].get("priceUsd", 0) or 0)
+            entrada = posicoes[simbolo]["entrada"]
+            qtd = posicoes[simbolo]["qtd"]
+            pnl_pct = ((preco_atual - entrada) / entrada) * 100 if entrada > 0 else 0
+            print(f"CHECK {simbolo}: entrada {entrada} agora {preco_atual} pnl {pnl_pct:.2f}%", flush=True)
+            if pnl_pct >= 8 or pnl_pct <= -5:
+                valor_venda = qtd * preco_atual
+                capital += valor_venda
+                motivo = "LUCRO +8%" if pnl_pct >= 8 else "STOP -5%"
+                enviar_msg(f"📤 VENDA {simbolo}\nMotivo: {motivo}\nPNL: {pnl_pct:.2f}%\nCapital agora: ${capital:.2f}")
+                del posicoes[simbolo]
+        except Exception as e:
+            print(f"Erro saida {simbolo}: {e}", flush=True)
 
-def preco_atual(mint):
-    try:
-        url = f"https://api.dexscreener.com/latest/dex/tokens/{mint}"
-        r = requests.get(url, timeout=10).json()
-        return float(r["pairs"][0]["priceUsd"])
-    except:
-        return None
-
-manda_telegram("🤖 ROBO DE MENTIRINHA V2 - FOLGADO LIGADO\nSo teste, sem dinheiro real\nTravas: $10 / 5 por dia / +30% / -20% / 15min")
-
-while True:
-    hoje = datetime.now().day
-    if hoje != ultimo_dia:
-        compras_hoje = 0
-        compradas_hoje = set()
-        ultimo_dia = hoje
-    if posicao is None:
-        if compras_hoje >= MAX_POR_DIA:
-            print("Ja fez 5 hoje, dormindo...")
-            time.sleep(300)
-            continue
-        for pair in busca_moedas():
-            if passa_filtro(pair):
-                preco = float(pair["priceUsd"])
-                mint = pair["baseToken"]["address"]
-                posicao = {"nome": pair["baseToken"]["symbol"], "mint": mint, "preco_entrada": preco, "tempo": time.time(), "valor": MAX_COMPRA}
-                compradas_hoje.add(mint)
-                compras_hoje += 1
-                manda_telegram(f"🟢 COMPREI (TESTE) #{compras_hoje}/5\nMoeda: {posicao['nome']}\nPreco: ${preco:.8f}\nValor: ${MAX_COMPRA}\nMeta: +30% vende, -20% vende, 15min vende.")
-                break
-        time.sleep(60)
-    else:
-        preco_now = preco_atual(posicao["mint"])
-        if preco_now is None:
+def main():
+    global capital
+    print("=== BOT INICIANDO ===", flush=True)
+    print(f"TOKEN existe? {bool(TOKEN)} CHAT_ID={CHAT_ID}", flush=True)
+    enviar_msg(f"🤖 ROBO DE MENTIRINHA V2 - FOLGADO LIGADO\nCapital inicial: ${capital:.2f}\nAguardando oportunidades...")
+    while True:
+        try:
+            print(f"\n--- Ciclo {datetime.now().strftime('%H:%M:%S')} Capital: ${capital:.2f} Posicoes: {len(posicoes)} ---", flush=True)
+            verificar_saida()
+            if len(posicoes) < 3 and capital > 20:
+                moedas = busca_moedas()
+                print(f"Achou {len(moedas)} moedas boas", flush=True)
+                for m in moedas:
+                    if m["simbolo"] in posicoes:
+                        continue
+                    if len(posicoes) >= 3:
+                        break
+                    valor = 50.0
+                    if capital < valor:
+                        break
+                    qtd = valor / m["preco"] if m["preco"] > 0 else 0
+                    posicoes[m["simbolo"]] = {"entrada": m["preco"], "qtd": qtd, "valor": valor}
+                    capital -= valor
+                    enviar_msg(f"📥 COMPRA {m['simbolo']}\nPreço: ${m['preco']:.6f}\nValor: ${valor:.2f}\nVariação 1h: {m['variacao']:.1f}%\nCapital restante: ${capital:.2f}")
+                    print(f"COMPROU {m['simbolo']}", flush=True)
+                    time.sleep(2)
+            else:
+                print("Sem compra agora - sem capital ou já tem 3 posições", flush=True)
+            time.sleep(60)
+        except Exception as e:
+            print(f"Erro no loop principal: {e}", flush=True)
             time.sleep(30)
-            continue
-        lucro_pct = (preco_now - posicao["preco_entrada"]) / posicao["preco_entrada"]
-        tempo_min = (time.time() - posicao["tempo"]) / 60
-        motivo = None
-        if lucro_pct >= TAKE_PROFIT: motivo = f"TAKE PROFIT +{lucro_pct*100:.1f}%"
-        elif lucro_pct <= STOP_LOSS: motivo = f"STOP LOSS {lucro_pct*100:.1f}%"
-        elif tempo_min >= TEMPO_MAX_MIN: motivo = f"TEMPO 15min - lucro {lucro_pct*100:.1f}%"
-        if motivo:
-            valor_final = MAX_COMPRA * (1 + lucro_pct)
-            manda_telegram(f"🔴 VENDI (TESTE)\nMoeda: {posicao['nome']}\nMotivo: {motivo}\nEntrada: ${posicao['preco_entrada']:.8f}\nSaida: ${preco_now:.8f}\nComecou: ${MAX_COMPRA} -> Terminou: ${valor_final:.2f}\nLucro: ${valor_final - MAX_COMPRA:.2f}")
-            posicao = None
-        time.sleep(30)
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 10000))
+    print(f"Subindo Flask na porta {port}", flush=True)
+    t = threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True)
+    t.start()
+    main()
