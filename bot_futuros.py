@@ -46,6 +46,11 @@ def fmt(p):
     s = "{:.10f}".format(p)
     s = s.rstrip("0")
     return s.rstrip(".")
+def sinal(x):
+    if x >= 0:
+        return "+" + str(
+            round(x, 1))
+    return str(round(x, 1))
 def num(x):
     if not x:
         return 0.0
@@ -107,27 +112,29 @@ def pega(url):
         return r.json()
     except:
         return []
-def pares_de(tok):
-    u = "https://api."
-    u += "dexscreener.com/"
-    u += "latest/dex/tokens/"
-    u += tok
-    dj = pega(u)
-    if not dj:
-        return []
-    return dj.get(KP, [])
 def busca():
     todas = []
     u = "https://api."
     u += "dexscreener.com/"
     u += "token-boosts/top/v1"
     boosts = pega(u)
+    toks = []
     if isinstance(boosts, list):
-        for b in boosts[:5]:
+        for b in boosts[:20]:
             tok = b.get(KT, "")
-            if not tok:
-                continue
-            for p in pares_de(tok):
+            if tok:
+                if tok not in toks:
+                    toks.append(tok)
+    if toks:
+        juntos = ",".join(toks)
+        u = "https://api."
+        u += "dexscreener.com/"
+        u += "latest/dex/tokens/"
+        u += juntos
+        dj = pega(u)
+        if dj:
+            pares = dj.get(KP, [])
+            for p in pares:
                 it = extrai(p)
                 if it:
                     todas.append(it)
@@ -162,8 +169,9 @@ def preco_pool(chain, pair):
     return preco
 def verifica():
     global capital
-    for sim in list(pos.keys()):
-        info = pos[sim]
+    for chave in list(pos.keys()):
+        info = pos[chave]
+        sim = info["s"]
         atual = preco_pool(
             info["chain"],
             info["pair"])
@@ -204,7 +212,7 @@ def verifica():
             t += "💰 Capital agora: $"
             t += str(round(capital, 2))
             enviar(t)
-            del pos[sim]
+            del pos[chave]
 def main():
     global capital
     t = "🤖 ROBO EXPLORADOR "
@@ -218,7 +226,7 @@ def main():
     t += "📊 Vol 50k Liq 20k\n"
     t += "🔥 Alta 24h +20% "
     t += "ou 5min +5%\n"
-    t += "🔥 So trending\n"
+    t += "🔥 So trending 20\n"
     t += "📊 Max: 3 moedas\n"
     t += "⏰ Checando 90s"
     enviar(t)
@@ -239,6 +247,7 @@ def main():
                         alvo = preco * 1.08
                         stop = preco * 0.95
                         novo = {}
+                        novo["s"] = m["s"]
                         novo["entrada"] = preco
                         novo["qtd"] = 20 / preco
                         novo["pair"] = m["pair"]
@@ -256,13 +265,11 @@ def main():
                         t += fmt(alvo) + "\n"
                         t += "🛑 Stop (-5%): $"
                         t += fmt(stop) + "\n"
-                        t += "🔥 Alta 24h: +"
-                        t += str(round(
-                            m["v24"], 1))
+                        t += "🔥 Alta 24h: "
+                        t += sinal(m["v24"])
                         t += "%\n"
-                        t += "⚡ Alta 5min: +"
-                        t += str(round(
-                            m["v5"], 1))
+                        t += "⚡ Alta 5min: "
+                        t += sinal(m["v5"])
                         t += "%\n"
                         t += "📊 Volume 24h: $"
                         t += str(round(
