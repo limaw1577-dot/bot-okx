@@ -131,20 +131,6 @@ def busca():
                 it = extrai(p)
                 if it:
                     todas.append(it)
-    termos = ["pepe", "moon",
-        "trump"]
-    for termo in termos:
-        u = "https://api."
-        u += "dexscreener.com/"
-        u += "latest/dex/search?q="
-        u += termo
-        dj = pega(u)
-        if not dj:
-            continue
-        for p in dj.get(KP, []):
-            it = extrai(p)
-            if it:
-                todas.append(it)
     vistos = {}
     for m in todas:
         chave = m["tok"]
@@ -232,6 +218,7 @@ def main():
     t += "📊 Vol 50k Liq 20k\n"
     t += "🔥 Alta 24h +20% "
     t += "ou 5min +5%\n"
+    t += "🔥 So trending\n"
     t += "📊 Max: 3 moedas\n"
     t += "⏰ Checando 90s"
     enviar(t)
