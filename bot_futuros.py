@@ -2,19 +2,17 @@
 import requests, time, os
 from datetime import datetime
 
-# ========== TRAVAS FOLGADAS - V2 ==========
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
 
-MAX_COMPRA = 10.0        # NÃO MUDA: só $10 por compra
-MAX_POR_DIA = 5          # FOLGADO: 5 compras por dia
-TAKE_PROFIT = 0.30       # FOLGADO: se subir 30%, vende
-STOP_LOSS = -0.20        # FOLGADO: se cair 20%, vende
-TEMPO_MAX_MIN = 15       # FOLGADO: se passar 15 min, vende
-MIN_VOLUME_1H = 50000    # FOLGADO: volume mínimo $50K
-MIN_COMPRADORES = 150    # FOLGADO: 150 compradores
-MIN_LIQUIDEZ = 10000     # FOLGADO: liquidez mínima $10K
-# ===========================================
+MAX_COMPRA = 10.0
+MAX_POR_DIA = 5
+TAKE_PROFIT = 0.30
+STOP_LOSS = -0.20
+TEMPO_MAX_MIN = 15
+MIN_VOLUME_1H = 50000
+MIN_COMPRADORES = 150
+MIN_LIQUIDEZ = 10000
 
 compras_hoje = 0
 ultimo_dia = datetime.now().day
@@ -60,7 +58,7 @@ def preco_atual(mint):
     except:
         return None
 
-manda_telegram("🤖 ROBÔ DE MENTIRINHA V2 - FOLGADO LIGADO\nSó teste, sem dinheiro real\nTravas: $10 / 5 por dia / +30% / -20% / 15min / Vol $50K / 150 compradores")
+manda_telegram("🤖 ROBO DE MENTIRINHA V2 - FOLGADO LIGADO\nSo teste, sem dinheiro real\nTravas: $10 / 5 por dia / +30% / -20% / 15min")
 
 while True:
     hoje = datetime.now().day
@@ -71,44 +69,32 @@ while True:
 
     if posicao is None:
         if compras_hoje >= MAX_POR_DIA:
-            print("Já fez 5 hoje, dormindo...")
+            print("Ja fez 5 hoje, dormindo...")
             time.sleep(300)
             continue
-
         for pair in busca_moedas():
             if passa_filtro(pair):
                 preco = float(pair["priceUsd"])
                 mint = pair["baseToken"]["address"]
-                posicao = {
-                    "nome": pair["baseToken"]["symbol"],
-                    "mint": mint,
-                    "preco_entrada": preco,
-                    "tempo": time.time(),
-                    "valor": MAX_COMPRA
-                }
+                posicao = {"nome": pair["baseToken"]["symbol"], "mint": mint, "preco_entrada": preco, "tempo": time.time(), "valor": MAX_COMPRA}
                 compradas_hoje.add(mint)
                 compras_hoje += 1
-                manda_telegram(f"🟢 COMPREI (TESTE) #{compras_hoje}/5\nMoeda: {posicao['nome']}\nPreço: ${preco:.8f}\nValor: ${MAX_COMPRA}\nMeta: +30% vende, -20% vende, 15min vende.")
+                manda_telegram(f"🟢 COMPREI (TESTE) #{compras_hoje}/5\nMoeda: {posicao['nome']}\nPreco: ${preco:.8f}\nValor: ${MAX_COMPRA}\nMeta: +30% vende, -20% vende, 15min vende.")
                 break
         time.sleep(60)
-
     else:
         preco_now = preco_atual(posicao["mint"])
         if preco_now is None:
             time.sleep(30)
             continue
-
         lucro_pct = (preco_now - posicao["preco_entrada"]) / posicao["preco_entrada"]
         tempo_min = (time.time() - posicao["tempo"]) / 60
         motivo = None
-
         if lucro_pct >= TAKE_PROFIT: motivo = f"TAKE PROFIT +{lucro_pct*100:.1f}%"
         elif lucro_pct <= STOP_LOSS: motivo = f"STOP LOSS {lucro_pct*100:.1f}%"
         elif tempo_min >= TEMPO_MAX_MIN: motivo = f"TEMPO 15min - lucro {lucro_pct*100:.1f}%"
-
         if motivo:
             valor_final = MAX_COMPRA * (1 + lucro_pct)
-            manda_telegram(f"🔴 VENDI (TESTE)\nMoeda: {posicao['nome']}\nMotivo: {motivo}\nEntrada: ${posicao['preco_entrada']:.8f}\nSaída: ${preco_now:.8f}\nComeçou: ${MAX_COMPRA} -> Terminou: ${valor_final:.2f}\nLucro: ${valor_final - MAX_COMPRA:.2f}")
+            manda_telegram(f"🔴 VENDI (TESTE)\nMoeda: {posicao['nome']}\nMotivo: {motivo}\nEntrada: ${posicao['preco_entrada']:.8f}\nSaida: ${preco_now:.8f}\nComecou: ${MAX_COMPRA} -> Terminou: ${valor_final:.2f}\nLucro: ${valor_final - MAX_COMPRA:.2f}")
             posicao = None
-
         time.sleep(30)
