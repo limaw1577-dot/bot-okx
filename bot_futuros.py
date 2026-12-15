@@ -2,57 +2,39 @@ import requests
 import time
 import os
 import threading
-from datetime import datetime
 from flask import Flask
 app = Flask(__name__)
 KP = "pairs"
 KT = "tokenAddress"
-KC = "chainId"
-KV = "volume"
-KL = "liquidity"
-KPC = "priceChange"
-KBT = "baseToken"
-KS = "symbol"
-KPR = "priceUsd"
-KPA = "pairAddress"
-KA = "address"
-KH = "h24"
-KU = "usd"
-K5 = "m5"
-K1 = "h1"
 @app.route("/")
 def home():
     return "ROBO LIGADO"
-TOKEN = os.environ.get("TOKEN")
+TOKEN = os.getenv("TOKEN")
 if not TOKEN:
-    TOKEN = os.environ.get("TELEGRAM_TOKEN")
-if not TOKEN:
-    TOKEN = os.environ.get("BOT_TOKEN")
-CHAT = os.environ.get("CHAT_ID")
+    TOKEN = os.getenv(
+        "TELEGRAM_TOKEN")
+CHAT = os.getenv("CHAT_ID")
 if not CHAT:
-    CHAT = os.environ.get("TELEGRAM_CHAT_ID")
-if TOKEN:
-    TOKEN = TOKEN.strip()
-if CHAT:
-    CHAT = str(CHAT).strip()
+    CHAT = os.getenv(
+        "TELEGRAM_CHAT_ID")
 capital = 100.0
-posicoes = {}
+pos = {}
 def enviar(msg):
     if not TOKEN:
-        print("TOKEN VAZIO")
         return
     if not CHAT:
-        print("CHAT VAZIO")
         return
     try:
-        base = "https://api.telegram.org/bot"
-        url = base + TOKEN + "/sendMessage"
-        dados = {"chat_id": CHAT, "text": msg}
-        r = requests.post(url, json=dados, timeout=15)
-        print("TELEGRAM")
-        print(r.status_code)
+        u = "https://api."
+        u += "telegram.org/bot"
+        u += TOKEN
+        u += "/sendMessage"
+        d = {}
+        d["chat_id"] = CHAT
+        d["text"] = msg
+        requests.post(
+            u, json=d, timeout=15)
     except Exception as e:
-        print("Erro telegram")
         print(e)
 def fmt(p):
     if p >= 1:
@@ -63,24 +45,32 @@ def fmt(p):
         return str(round(p, 8))
     s = "{:.10f}".format(p)
     s = s.rstrip("0")
-    s = s.rstrip(".")
-    return s
+    return s.rstrip(".")
+def num(x):
+    if not x:
+        return 0.0
+    return float(x)
 def extrai(p):
     try:
-        v = p.get(KV, {})
-        vol = float(v.get(KH, 0) or 0)
-        li = p.get(KL, {})
-        liq = float(li.get(KU, 0) or 0)
-        pc = p.get(KPC, {})
-        v5 = float(pc.get(K5, 0) or 0)
-        v1 = float(pc.get(K1, 0) or 0)
-        v24 = float(pc.get(KH, 0) or 0)
-        bt = p.get(KBT, {})
-        sim = bt.get(KS, "?").upper()
-        preco = float(p.get(KPR, 0) or 0)
-        pair = p.get(KPA, "")
-        chain = p.get(KC, "?")
-        tok = bt.get(KA, "")
+        v = p.get("volume", {})
+        vol = num(v.get("h24"))
+        li = p.get(
+            "liquidity", {})
+        liq = num(li.get("usd"))
+        pc = p.get(
+            "priceChange", {})
+        v5 = num(pc.get("m5"))
+        v24 = num(pc.get("h24"))
+        bt = p.get(
+            "baseToken", {})
+        sim = bt.get("symbol", "?")
+        sim = sim.upper()
+        preco = num(
+            p.get("priceUsd"))
+        pair = p.get(
+            "pairAddress", "")
+        chain = p.get("chainId", "?")
+        tok = bt.get("address", "")
         if vol < 50000:
             return None
         if liq < 20000:
@@ -92,134 +82,237 @@ def extrai(p):
         if v24 < 20 and v5 < 5:
             return None
         it = {}
-        it["simbolo"] = sim
-        it["preco"] = preco
-        it["variacao"] = v24
-        it["var5"] = v5
-        it["var1"] = v1
-        it["volume"] = vol
+        it["s"] = sim
+        it["p"] = preco
+        it["v24"] = v24
+        it["v5"] = v5
+        it["vol"] = vol
         it["pair"] = pair
         it["chain"] = chain
-        it["token"] = tok
+        it["tok"] = tok
         return it
     except:
         return None
-def busca():
+def pega(url):
     try:
-        todas = []
-        hdr = {"User-Agent": "Mozilla/5.0"}
-        try:
-            ub = "https://api.dexscreener.com/token-boosts/top"
-            rb = requests.get(ub, timeout=15, headers=hdr)
-            if rb.status_code == 200:
-                boosts = rb.json()
-                if isinstance(boosts, list):
-                    for b in boosts[:10]:
-                        try:
-                            tok = b.get(KT, "")
-                            if tok == "":
-                                continue
-                            up = "https://api.dexscreener.com/latest/dex/tokens/" + tok
-                            rp = requests.get(up, timeout=15, headers=hdr)
-                            time.sleep(2)
-                            if rp.status_code != 200:
-                                continue
-                            dj = rp.json()
-                            pares = dj.get(KP, [])
-                            for p in pares:
-                                it = extrai(p)
-                                if it:
-                                    todas.append(it)
-                        except:
-                            continue
-        except:
-            pass
-        try:
-            up2 = "https://api.dexscreener.com/token-profiles/latest"
-            rp2 = requests.get(up2, timeout=15, headers=hdr)
-            time.sleep(2)
-            if rp2.status_code == 200:
-                profs = rp2.json()
-                if isinstance(profs, list):
-                    for b in profs[:10]:
-                        try:
-                            tok = b.get(KT, "")
-                            if tok == "":
-                                continue
-                            up = "https://api.dexscreener.com/latest/dex/tokens/" + tok
-                            rp = requests.get(up, timeout=15, headers=hdr)
-                            time.sleep(2)
-                            if rp.status_code != 200:
-                                continue
-                            dj = rp.json()
-                            pares = dj.get(KP, [])
-                            for p in pares:
-                                it = extrai(p)
-                                if it:
-                                    todas.append(it)
-                        except:
-                            continue
-        except:
-            pass
-        termos = ["pepe", "doge", "trump", "moon", "eth", "sol"]
-        for termo in termos:
-            try:
-                base = "https://api.dexscreener.com/latest/dex/search?q=" + termo
-                r = requests.get(base, timeout=15, headers=hdr)
-                if r.status_code != 200:
-                    time.sleep(3)
-                    continue
-                dj = r.json()
-                dados = dj.get(KP, [])
-                for p in dados:
-                    it = extrai(p)
-                    if it:
-                        todas.append(it)
-                time.sleep(2)
-            except:
-                time.sleep(2)
-                continue
-        vistos = {}
-        for m in todas:
-            chave = m["token"] + m["chain"]
-            if chave == "":
-                chave = m["simbolo"]
-            if chave not in vistos:
-                vistos[chave] = m
-            else:
-                velho = vistos[chave]
-                if m["variacao"] > velho["variacao"]:
-                    vistos[chave] = m
-        lista = []
-        for v in vistos.values():
-            lista.append(v)
-        lista.sort(key=lambda x: x["variacao"], reverse=True)
-        lista = lista[:5]
-        print("Achou")
-        print(len(lista))
-        for x in lista:
-            print(x["simbolo"])
-            print(x["chain"])
-            print(x["variacao"])
-        return lista
-    except Exception as e:
-        print("Erro busca")
-        print(e)
-        return []
-def preco_pool(chain, pair):
-    try:
-        base = "https://api.dexscreener.com/latest/dex/pairs/" + chain + "/" + pair
-        hdr = {"User-Agent": "Mozilla/5.0"}
-        r = requests.get(base, timeout=15, headers=hdr)
+        h = {}
+        h["User-Agent"] = "Mozilla"
+        r = requests.get(
+            url, timeout=15,
+            headers=h)
+        time.sleep(2)
         if r.status_code != 200:
-            print("Pool bloqueado")
             print(r.status_code)
-            if r.status_code == 429:
-                time.sleep(15)
-            return None
-        dj = r.json()
-        pares = dj.get(KP, [])
-        if not pares:
-            return None
-        primeiro = pares[0]
-        preco = float(primeiro
+            return []
+        return r.json()
+    except:
+        return []
+def pares_de(tok):
+    u = "https://api."
+    u += "dexscreener.com/"
+    u += "latest/dex/tokens/"
+    u += tok
+    dj = pega(u)
+    if not dj:
+        return []
+    return dj.get(KP, [])
+def busca():
+    todas = []
+    u = "https://api."
+    u += "dexscreener.com/"
+    u += "token-boosts/top"
+    boosts = pega(u)
+    if isinstance(boosts, list):
+        for b in boosts[:10]:
+            tok = b.get(KT, "")
+            if not tok:
+                continue
+            for p in pares_de(tok):
+                it = extrai(p)
+                if it:
+                    todas.append(it)
+    u = "https://api."
+    u += "dexscreener.com/"
+    u += "token-profiles/latest"
+    profs = pega(u)
+    if isinstance(profs, list):
+        for b in profs[:10]:
+            tok = b.get(KT, "")
+            if not tok:
+                continue
+            for p in pares_de(tok):
+                it = extrai(p)
+                if it:
+                    todas.append(it)
+    termos = ["pepe", "doge",
+        "trump", "moon",
+        "eth", "sol"]
+    for termo in termos:
+        u = "https://api."
+        u += "dexscreener.com/"
+        u += "latest/dex/search?q="
+        u += termo
+        dj = pega(u)
+        if not dj:
+            continue
+        for p in dj.get(KP, []):
+            it = extrai(p)
+            if it:
+                todas.append(it)
+    vistos = {}
+    for m in todas:
+        chave = m["tok"]
+        chave += m["chain"]
+        if chave not in vistos:
+            vistos[chave] = m
+    lista = list(vistos.values())
+    lista.sort(
+        key=lambda x: x["v24"],
+        reverse=True)
+    lista = lista[:5]
+    print("Achou", len(lista))
+    return lista
+def preco_pool(chain, pair):
+    u = "https://api."
+    u += "dexscreener.com/"
+    u += "latest/dex/pairs/"
+    u += chain + "/" + pair
+    dj = pega(u)
+    if not dj:
+        return None
+    pares = dj.get(KP, [])
+    if not pares:
+        return None
+    primeiro = pares[0]
+    preco = primeiro.get(
+        "priceUsd")
+    preco = num(preco)
+    return preco
+def verifica():
+    global capital
+    for sim in list(pos.keys()):
+        info = pos[sim]
+        atual = preco_pool(
+            info["chain"],
+            info["pair"])
+        if not atual:
+            continue
+        entrada = info["entrada"]
+        pnl = atual - entrada
+        pct = pnl / entrada * 100
+        print("CHECK", sim, pct)
+        if pct >= 8 or pct <= -5:
+            venda = info["qtd"]
+            venda = venda * atual
+            capital += venda
+            lucro = venda - 20
+            if lucro > 0:
+                tit = "✅ VENDA COM "
+                tit += "LUCRO - " + sim
+                em = "📈"
+            else:
+                tit = "🛑 VENDA COM "
+                tit += "STOP - " + sim
+                em = "📉"
+            t = tit + "\n"
+            t += "━━━━━━━━━━━━━━\n"
+            t += "🌐 Rede: "
+            t += info["chain"] + "\n"
+            t += "💰 Entrada: $"
+            t += fmt(entrada) + "\n"
+            t += "💰 Saida: $"
+            t += fmt(atual) + "\n"
+            t += em + " PNL: "
+            t += str(round(pct, 2))
+            t += "%\n"
+            t += "💵 Lucro trade: $"
+            t += str(round(lucro, 2))
+            t += "\n"
+            t += "━━━━━━━━━━━━━━\n"
+            t += "💰 Capital agora: $"
+            t += str(round(capital, 2))
+            enviar(t)
+            del pos[sim]
+def main():
+    global capital
+    t = "🤖 ROBO EXPLORADOR "
+    t += "LIGADO\n"
+    t += "━━━━━━━━━━━━━━\n"
+    t += "💰 Capital: $100.00\n"
+    t += "💵 Por trade: $20.00\n"
+    t += "🎯 Alvo: +8%\n"
+    t += "🛑 Stop: -5%\n"
+    t += "🌐 Todas as redes\n"
+    t += "📊 Vol 50k Liq 20k\n"
+    t += "🔥 Alta 24h +20% "
+    t += "ou 5min +5%\n"
+    t += "📊 Max: 3 moedas\n"
+    t += "⏰ Checando 90s"
+    enviar(t)
+    while True:
+        try:
+            verifica()
+            if len(pos) < 3:
+                if capital > 20:
+                    moedas = busca()
+                    for m in moedas:
+                        chave = m["s"]
+                        chave += m["chain"]
+                        if chave in pos:
+                            continue
+                        if len(pos) >= 3:
+                            break
+                        preco = m["p"]
+                        alvo = preco * 1.08
+                        stop = preco * 0.95
+                        novo = {}
+                        novo["entrada"] = preco
+                        novo["qtd"] = 20 / preco
+                        novo["pair"] = m["pair"]
+                        novo["chain"] = m["chain"]
+                        pos[chave] = novo
+                        capital -= 20
+                        t = "🚀 COMPRA - "
+                        t += m["s"] + "\n"
+                        t += "━━━━━━━━━━━━━━\n"
+                        t += "🌐 Rede: "
+                        t += m["chain"] + "\n"
+                        t += "💰 Entrada: $"
+                        t += fmt(preco) + "\n"
+                        t += "🎯 Alvo (+8%): $"
+                        t += fmt(alvo) + "\n"
+                        t += "🛑 Stop (-5%): $"
+                        t += fmt(stop) + "\n"
+                        t += "🔥 Alta 24h: +"
+                        t += str(round(
+                            m["v24"], 1))
+                        t += "%\n"
+                        t += "⚡ Alta 5min: +"
+                        t += str(round(
+                            m["v5"], 1))
+                        t += "%\n"
+                        t += "📊 Volume 24h: $"
+                        t += str(round(
+                            m["vol"], 0))
+                        t += "\n"
+                        t += "💵 Valor: $20.00\n"
+                        t += "━━━━━━━━━━━━━━\n"
+                        t += "💰 Capital "
+                        t += "restante: $"
+                        t += str(round(
+                            capital, 2))
+                        enviar(t)
+            time.sleep(90)
+        except Exception as e:
+            print("Erro", e)
+            time.sleep(30)
+if __name__ == "__main__":
+    port = int(os.getenv(
+        "PORT", 10000))
+    def sobe():
+        app.run(host="0.0.0.0",
+            port=port)
+    th = threading.Thread(
+        target=sobe, daemon=True)
+    th.start()
+    main()
