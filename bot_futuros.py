@@ -1,4 +1,4 @@
-# BOT CACADOR - DEX SOLANA - SO MODO EXIGENTE - SINAIS INTUITIVOS - V2 CORRIGIDO
+# BOT CACADOR - DEX SOLANA - MODO EXIGENTE - V3 FINAL - 4 FONTES
 import time
 import os
 import requests
@@ -23,7 +23,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "BOT DEX SOLANA RODANDO - MODO EXIGENTE V2"
+    return "BOT DEX SOLANA RODANDO - MODO EXIGENTE V3"
 
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
 ja_enviados = {}
@@ -42,7 +42,37 @@ MAX_DEV_HOLD = 5.0
 
 def get_novos_pares():
     mints = []
-    # 1 - DexScreener Search SOL - mais estavel
+    # 1 - Token Profiles Solana
+    try:
+        url = "https://api.dexscreener.com/token-profiles/latest?chainId=solana"
+        d = requests.get(url, headers=HEADERS, timeout=15).json()
+        if isinstance(d, list):
+            for t in d[:80]:
+                mint = t.get("tokenAddress")
+                if mint and mint not in mints:
+                    mints.append(mint)
+        if mints:
+            print(f"Achou {len(mints)} via profiles")
+            return mints
+    except Exception as e:
+        print("Erro profiles: " + str(e))
+
+    # 2 - Token Boosts com protecao None
+    try:
+        url = "https://api.dexscreener.com/token-boosts/latest?chainId=solana"
+        d = requests.get(url, headers=HEADERS, timeout=15).json()
+        if isinstance(d, list):
+            for t in d[:80]:
+                mint = t.get("tokenAddress")
+                if mint and mint not in mints:
+                    mints.append(mint)
+        if mints:
+            print(f"Achou {len(mints)} via boosts")
+            return mints
+    except Exception as e:
+        print("Erro boosts: " + str(e))
+
+    # 3 - Search SOL
     try:
         url = "https://api.dexscreener.com/latest/dex/search?q=SOL"
         d = requests.get(url, headers=HEADERS, timeout=15).json()
@@ -60,7 +90,7 @@ def get_novos_pares():
     except Exception as e:
         print("Erro search: " + str(e))
 
-    # 2 - Fallback Pump.fun
+    # 4 - Pump.fun
     try:
         url = "https://frontend-api.pump.fun/coins?offset=0&limit=50&sort=created_timestamp&order=DESC&includeNsfw=false"
         d = requests.get(url, headers=HEADERS, timeout=15).json()
@@ -75,6 +105,7 @@ def get_novos_pares():
     except Exception as e:
         print("Erro pump.fun: " + str(e))
 
+    print("NENHUMA FONTE RETORNOU - tentando de novo em 2min")
     return mints
 
 def get_pair(mint):
@@ -82,14 +113,11 @@ def get_pair(mint):
         url = f"https://api.dexscreener.com/latest/dex/tokens/{mint}"
         d = requests.get(url, headers=HEADERS, timeout=15).json()
         pairs = d.get("pairs", []) or []
-        pairs = [p for p in pairs if p.get("chainId") == "solana" and p.get("quoteToken", {}).get("symbol") in ["SOL", "USDC", "USDT", "W SOL", "SOL"]]
-        if not pairs:
-            # Se nao achou par SOL, pega qualquer par Solana
-            pairs = [p for p in d.get("pairs", []) if p.get("chainId") == "solana"]
-        if not pairs:
+        pairs_sol = [p for p in pairs if p.get("chainId") == "solana"]
+        if not pairs_sol:
             return None
-        pairs.sort(key=lambda x: x.get("liquidity", {}).get("usd", 0) or 0, reverse=True)
-        return pairs[0]
+        pairs_sol.sort(key=lambda x: x.get("liquidity", {}).get("usd", 0) or 0, reverse=True)
+        return pairs_sol[0]
     except Exception as e:
         print("Erro pair: " + str(e))
         return None
@@ -129,45 +157,35 @@ def analisar_mint(mint):
     created = int(pair.get("pairCreatedAt", 0) or 0)
     idade_min = (time.time()*1000 - created) / 60000 if created else 999
 
-    # FILTRO 1 - IDADE 5 a 30 min
     if not (MIN_IDADE_MIN <= idade_min <= MAX_IDADE_MIN):
         return None
-    # FILTRO 2 - LIQUIDEZ
     if liquidez < MIN_LIQUIDEZ:
         return None
-    # FILTRO 3 - VOLUME
     if vol_1h < MIN_VOLUME_1H:
         return None
-    # FILTRO 4 - COMPRADORES / TXNS
     if buys < MIN_BUYERS or total_txns < MIN_TXNS_1H:
         return None
     if buys < sells * 1.2:
         return None
 
-    # --- RUGCHECK ---
     rc = get_rugcheck(mint)
     if not rc:
         return None
     token = rc.get("token", {}) or {}
-    # FILTRO 5 - CONTRATO LIMPO
     if token.get("mintAuthority") is not None:
         return None
     if token.get("freezeAuthority") is not None:
         return None
 
-    # FILTRO 6 - LIQUIDEZ TRAVADA
     markets = rc.get("markets", []) or []
     lp_travado = False
     for m in markets:
         lp = m.get("lp", {}) or {}
         if (lp.get("lpLockedPct", 0) or 0) >= 80 or (lp.get("lpBurnedPct", 0) or 0) >= 80:
             lp_travado = True
-    if not lp_travado:
-        # Se nao tem info de LP, deixa passar se liquidez for alta, mas marca
-        if liquidez < 50000:
-            return None
+    if not lp_travado and liquidez < 50000:
+        return None
 
-    # FILTRO 7 - BALEIAS / DEV
     holders = rc.get("topHolders", []) or []
     if not holders:
         return None
@@ -190,12 +208,10 @@ def analisar_mint(mint):
     if dev_pct > MAX_DEV_HOLD:
         return None
 
-    # FILTRO 8 - SCORE
     score = rc.get("score", 0) or 0
     if score > 1000:
         return None
 
-    # PASSOU EM TUDO
     ja_enviados[mint] = time.time()
     entrada = preco
     stop = entrada * 0.75
@@ -293,8 +309,8 @@ def rodar():
     print(f"Varredura concluida - {len(mints)} mints - {len(posicoes)} posicoes abertas")
 
 def loop_bot():
-    print("BOT DEX SOLANA INICIADO - MODO EXIGENTE V2")
-    enviar_telegram("🤖 <b>BOT DEX LIGADO - MODO EXIGENTE V2</b>\n\n👀 Só manda se passar nos 10 filtros\n🟢 Verde = Pode entrar com $10\n🔴 Vermelho = Vender tudo\n💰 Amarelo = Vende metade\n\nSe não mandar nada, é porque não tem moeda boa. Não entra em nada por conta própria.")
+    print("BOT DEX SOLANA INICIADO - MODO EXIGENTE V3")
+    enviar_telegram("🤖 <b>BOT DEX LIGADO - MODO EXIGENTE V3</b>\n\n👀 Só manda se passar nos 10 filtros\n🟢 Verde = Pode entrar com $10\n🔴 Vermelho = Vender tudo\n💰 Amarelo = Vende metade\n\nSe não mandar nada, é porque não tem moeda boa. Não entra em nada por conta própria.")
     while True:
         try:
             rodar()
