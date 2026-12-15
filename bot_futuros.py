@@ -100,7 +100,7 @@ def pega(url):
         r = requests.get(
             url, timeout=15,
             headers=h)
-        time.sleep(2)
+        time.sleep(4)
         if r.status_code != 200:
             print(r.status_code)
             return []
@@ -120,10 +120,10 @@ def busca():
     todas = []
     u = "https://api."
     u += "dexscreener.com/"
-    u += "token-boosts/top"
+    u += "token-boosts/top/v1"
     boosts = pega(u)
     if isinstance(boosts, list):
-        for b in boosts[:10]:
+        for b in boosts[:5]:
             tok = b.get(KT, "")
             if not tok:
                 continue
@@ -131,22 +131,8 @@ def busca():
                 it = extrai(p)
                 if it:
                     todas.append(it)
-    u = "https://api."
-    u += "dexscreener.com/"
-    u += "token-profiles/latest"
-    profs = pega(u)
-    if isinstance(profs, list):
-        for b in profs[:10]:
-            tok = b.get(KT, "")
-            if not tok:
-                continue
-            for p in pares_de(tok):
-                it = extrai(p)
-                if it:
-                    todas.append(it)
-    termos = ["pepe", "doge",
-        "trump", "moon",
-        "eth", "sol"]
+    termos = ["pepe", "moon",
+        "trump"]
     for termo in termos:
         u = "https://api."
         u += "dexscreener.com/"
