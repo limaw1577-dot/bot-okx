@@ -21,12 +21,8 @@ capital = CAPITAL_INICIAL
 posicoes = {}
 
 def enviar_msg(msg):
-    print(f"TENTANDO ENVIAR TELEGRAM... TOKEN existe? {bool(TOKEN)} CHAT_ID={CHAT_ID}", flush=True)
-    if not TOKEN:
-        print("ERRO: TOKEN VAZIO", flush=True)
-        return
-    if not CHAT_ID:
-        print("ERRO: CHAT_ID VAZIO", flush=True)
+    if not TOKEN or not CHAT_ID:
+        print("ERRO: TOKEN ou CHAT_ID vazio", flush=True)
         return
     try:
         url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
@@ -37,7 +33,6 @@ def enviar_msg(msg):
 
 def busca_moedas():
     try:
-        # Busca em várias palavras pra não ficar só em SOL parado
         todas = []
         for termo in ["solana", "BONK", "WIF", "PEPE", "DOGE"]:
             try:
@@ -49,87 +44,10 @@ def busca_moedas():
                         vol = float(p.get("volume", {}).get("h24", 0) or 0)
                         liq = float(p.get("liquidity", {}).get("usd", 0) or 0)
                         var = float(p.get("priceChange", {}).get("h1", 0) or 0)
-                        simbolo = p.get("baseToken", {}).get("symbol", "?")
+                        simbolo = p.get("baseToken", {}).get("symbol", "?").upper()
                         preco = float(p.get("priceUsd", 0) or 0)
-                        # SEM filtro de variação, só volume e liquidez
-                        if vol > 10000 and liq > 5000 and preco > 0:
-                            todas.append({"simbolo": simbolo, "preco": preco, "variacao": var, "volume": vol})
-                    except:
-                        continue
-            except:
-                continue
-        # Tira duplicada e pega as 5 com maior volume
-        vistos = {}
-        for m in todas:
-            if m["simbolo"] not in vistos or m["volume"] > vistos[m["simbolo"]]["volume"]:
-                vistos[m["simbolo"]] = m
-        lista = sorted(vistos.values(), key=lambda x: x["volume"], reverse=True)[:5]
-        print(f"Busca achou {len(todas)} no total, filtradas {len(lista)}", flush=True)
-        for m in lista:
-            print(f"  - {m['simbolo']} vol ${m['volume']:.0f} var {m['variacao']:.2f}%", flush=True)
-        return lista
-    except Exception as e:
-        print(f"Erro busca: {e}", flush=True)
-        return []
-
-def verificar_saida():
-    global capital
-    for simbolo in list(posicoes.keys()):
-        try:
-            url = f"https://api.dexscreener.com/latest/dex/search?q={simbolo}"
-            r = requests.get(url, timeout=15)
-            pairs = r.json().get("pairs", [])
-            if not pairs:
-                continue
-            preco_atual = float(pairs[0].get("priceUsd", 0) or 0)
-            entrada = posicoes[simbolo]["entrada"]
-            qtd = posicoes[simbolo]["qtd"]
-            pnl_pct = ((preco_atual - entrada) / entrada) * 100 if entrada > 0 else 0
-            print(f"CHECK {simbolo}: entrada {entrada} agora {preco_atual} pnl {pnl_pct:.2f}%", flush=True)
-            if pnl_pct >= 8 or pnl_pct <= -5:
-                valor_venda = qtd * preco_atual
-                capital += valor_venda
-                motivo = "LUCRO +8%" if pnl_pct >= 8 else "STOP -5%"
-                enviar_msg(f"📤 VENDA {simbolo}\nMotivo: {motivo}\nPNL: {pnl_pct:.2f}%\nCapital agora: ${capital:.2f}")
-                del posicoes[simbolo]
-        except Exception as e:
-            print(f"Erro saida {simbolo}: {e}", flush=True)
-
-def main():
-    global capital
-    print("=== BOT INICIANDO ===", flush=True)
-    enviar_msg(f"🤖 ROBO DE MENTIRINHA V2 - FOLGADO LIGADO\nCapital inicial: ${capital:.2f}\nAguardando oportunidades...")
-    while True:
-        try:
-            print(f"\n--- Ciclo {datetime.now().strftime('%H:%M:%S')} Capital: ${capital:.2f} Posicoes: {len(posicoes)} ---", flush=True)
-            verificar_saida()
-            if len(posicoes) < 3 and capital > 20:
-                moedas = busca_moedas()
-                print(f"Achou {len(moedas)} moedas boas", flush=True)
-                for m in moedas:
-                    if m["simbolo"] in posicoes:
-                        continue
-                    if len(posicoes) >= 3:
-                        break
-                    valor = 50.0
-                    if capital < valor:
-                        break
-                    qtd = valor / m["preco"] if m["preco"] > 0 else 0
-                    posicoes[m["simbolo"]] = {"entrada": m["preco"], "qtd": qtd, "valor": valor}
-                    capital -= valor
-                    enviar_msg(f"📥 COMPRA {m['simbolo']}\nPreço: ${m['preco']:.6f}\nValor: ${valor:.2f}\nVariação 1h: {m['variacao']:.1f}%\nCapital restante: ${capital:.2f}")
-                    print(f"COMPROU {m['simbolo']}", flush=True)
-                    time.sleep(2)
-            else:
-                print("Sem compra agora", flush=True)
-            time.sleep(60)
-        except Exception as e:
-            print(f"Erro no loop principal: {e}", flush=True)
-            time.sleep(30)
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    print(f"Subindo Flask na porta {port}", flush=True)
-    t = threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True)
-    t.start()
-    main()
+                        pair = p.get("pairAddress", "")
+                        chain = p.get("chainId", "solana")
+                        token_addr = p.get("baseToken", {}).get("address", "")
+                        if vol > 10000 and liq > 5000 and preco > 0 and pair:
+                            todas.append({"simbolo": simbolo, "pre
