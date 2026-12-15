@@ -28,10 +28,6 @@ if CHAT_ID:
 
 capital = 1000.0
 posicoes = {}
-total_vendas = 0
-total_ganhos = 0
-total_perdas = 0
-lucro_total = 0.0
 
 def enviar_msg(msg):
     if not TOKEN:
@@ -150,10 +146,6 @@ def preco_do_pool(chain, pair):
 
 def verificar_saida():
     global capital
-    global total_vendas
-    global total_ganhos
-    global total_perdas
-    global lucro_total
     for simbolo in list(posicoes.keys()):
         try:
             info = posicoes[simbolo]
@@ -165,6 +157,8 @@ def verificar_saida():
             entrada = info["entrada"]
             qtd = info["qtd"]
             valor_entrada = info["valor"]
+            alvo = info["alvo"]
+            stop = info["stop"]
             pnl = preco_atual - entrada
             pnl_pct = pnl / entrada * 100
             print("CHECK")
@@ -174,18 +168,20 @@ def verificar_saida():
                 valor_venda = qtd * preco_atual
                 capital = capital + valor_venda
                 lucro_trade = valor_venda - valor_entrada
-                lucro_total = lucro_total + lucro_trade
-                total_vendas = total_vendas + 1
                 if lucro_trade > 0:
-                    total_ganhos = total_ganhos + 1
-                    motivo = "LUCRO +8%"
+                    titulo = "✅ VENDA COM LUCRO - " + simbolo
+                    emoji = "📈"
                 else:
-                    total_perdas = total_perdas + 1
-                    motivo = "STOP -5%"
-                texto = "VENDA " + simbolo + "\n"
-                texto = texto + "Motivo: " + motivo + "\n"
-                texto = texto + "PNL: " + str(round(pnl_pct, 2)) + "%\n"
-                texto = texto + "Capital: " + str(round(capital, 2))
+                    titulo = "🛑 VENDA COM STOP - " + simbolo
+                    emoji = "📉"
+                texto = titulo + "\n"
+                texto = texto + "━━━━━━━━━━━━━━\n"
+                texto = texto + "💰 Entrada: $" + str(round(entrada, 6)) + "\n"
+                texto = texto + "💰 Saida: $" + str(round(preco_atual, 6)) + "\n"
+                texto = texto + emoji + " PNL: " + str(round(pnl_pct, 2)) + "%\n"
+                texto = texto + "💵 Lucro trade: $" + str(round(lucro_trade, 2)) + "\n"
+                texto = texto + "━━━━━━━━━━━━━━\n"
+                texto = texto + "💰 Capital agora: $" + str(round(capital, 2))
                 enviar_msg(texto)
                 del posicoes[simbolo]
         except Exception as e:
@@ -195,7 +191,14 @@ def verificar_saida():
 def main():
     global capital
     print("BOT INICIANDO")
-    enviar_msg("ROBO DE MENTIRINHA V2 LIGADO Capital 1000")
+    txt1 = "🤖 ROBO DE MENTIRINHA V2 LIGADO\n"
+    txt1 = txt1 + "━━━━━━━━━━━━━━\n"
+    txt1 = txt1 + "💰 Capital: $1000.00\n"
+    txt1 = txt1 + "🎯 Alvo: +8%\n"
+    txt1 = txt1 + "🛑 Stop: -5%\n"
+    txt1 = txt1 + "📊 Max: 3 moedas por vez\n"
+    txt1 = txt1 + "⏰ Checando a cada 1 min"
+    enviar_msg(txt1)
     while True:
         try:
             print("Ciclo")
@@ -213,17 +216,28 @@ def main():
                         break
                     preco = m["preco"]
                     qtd = valor / preco
+                    alvo = preco * 1.08
+                    stop = preco * 0.95
                     novo = {}
                     novo["entrada"] = preco
                     novo["qtd"] = qtd
                     novo["valor"] = valor
                     novo["pair"] = m["pair"]
                     novo["chain"] = m["chain"]
+                    novo["alvo"] = alvo
+                    novo["stop"] = stop
                     posicoes[m["simbolo"]] = novo
                     capital = capital - valor
-                    texto = "COMPRA " + m["simbolo"] + "\n"
-                    texto = texto + "Preco: " + str(preco) + "\n"
-                    texto = texto + "Capital: " + str(round(capital, 2))
+                    texto = "🚀 COMPRA - " + m["simbolo"] + "\n"
+                    texto = texto + "━━━━━━━━━━━━━━\n"
+                    texto = texto + "💰 Entrada: $" + str(round(preco, 6)) + "\n"
+                    texto = texto + "🎯 Alvo (+8%): $" + str(round(alvo, 6)) + "\n"
+                    texto = texto + "🛑 Stop (-5%): $" + str(round(stop, 6)) + "\n"
+                    texto = texto + "📊 Variacao 1h: " + str(round(m["variacao"], 1)) + "%\n"
+                    texto = texto + "📊 Volume 24h: $" + str(round(m["volume"], 0)) + "\n"
+                    texto = texto + "💵 Valor: $50.00\n"
+                    texto = texto + "━━━━━━━━━━━━━━\n"
+                    texto = texto + "💰 Capital restante: $" + str(round(capital, 2))
                     enviar_msg(texto)
                     time.sleep(2)
             time.sleep(60)
