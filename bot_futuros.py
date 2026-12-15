@@ -46,7 +46,8 @@ def busca_moedas():
                 vol = float(p.get("volume", {}).get("h24", 0) or 0)
                 liq = float(p.get("liquidity", {}).get("usd", 0) or 0)
                 var = float(p.get("priceChange", {}).get("h1", 0) or 0)
-                if vol > 50000 and liq > 20000 and var > 2:
+                # FILTRO AFROUXADO PRA ACHAR MAIS MOEDA
+                if vol > 10000 and liq > 5000 and var > 1:
                     lista.append({"simbolo": p.get("baseToken", {}).get("symbol", "?"), "preco": float(p.get("priceUsd", 0) or 0), "variacao": var, "volume": vol})
             except:
                 continue
