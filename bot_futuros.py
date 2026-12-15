@@ -26,7 +26,7 @@ if TOKEN:
 if CHAT_ID:
     CHAT_ID = str(CHAT_ID).strip()
 
-capital = 1000.0
+capital = 100.0
 posicoes = {}
 
 def enviar_msg(msg):
@@ -50,7 +50,7 @@ def enviar_msg(msg):
 def busca_moedas():
     try:
         todas = []
-        termos = ["solana", "BONK", "WIF", "PEPE", "DOGE"]
+        termos = ["solana", "SOL", "pump", "moon", "pepe", "doge", "shib", "trump"]
         for termo in termos:
             try:
                 base = "https://api.dexscreener.com/latest/dex/search?q="
@@ -59,7 +59,7 @@ def busca_moedas():
                 if r.status_code != 200:
                     print("Busca bloqueada")
                     print(r.status_code)
-                    time.sleep(3)
+                    time.sleep(2)
                     continue
                 dados = r.json().get("pairs", [])
                 for p in dados:
@@ -81,24 +81,32 @@ def busca_moedas():
                         pair = p.get("pairAddress", "")
                         chain = p.get("chainId", "solana")
                         token_addr = bt.get("address", "")
-                        if vol > 10000:
-                            if liq > 5000:
-                                if preco > 0:
-                                    if pair != "":
-                                        item = {}
-                                        item["simbolo"] = simbolo
-                                        item["preco"] = preco
-                                        item["variacao"] = var
-                                        item["volume"] = vol
-                                        item["pair"] = pair
-                                        item["chain"] = chain
-                                        item["token"] = token_addr
-                                        todas.append(item)
+                        if chain != "solana":
+                            continue
+                        if vol < 10000:
+                            continue
+                        if liq < 5000:
+                            continue
+                        if preco <= 0:
+                            continue
+                        if pair == "":
+                            continue
+                        if var <= 0:
+                            continue
+                        item = {}
+                        item["simbolo"] = simbolo
+                        item["preco"] = preco
+                        item["variacao"] = var
+                        item["volume"] = vol
+                        item["pair"] = pair
+                        item["chain"] = chain
+                        item["token"] = token_addr
+                        todas.append(item)
                     except:
                         continue
-                time.sleep(2)
+                time.sleep(1)
             except:
-                time.sleep(2)
+                time.sleep(1)
                 continue
         vistos = {}
         for m in todas:
@@ -108,15 +116,18 @@ def busca_moedas():
             if chave not in vistos:
                 vistos[chave] = m
             else:
-                if m["volume"] > vistos[chave]["volume"]:
+                if m["variacao"] > vistos[chave]["variacao"]:
                     vistos[chave] = m
         lista = []
         for v in vistos.values():
             lista.append(v)
-        lista = sorted(lista, key=lambda x: x["volume"], reverse=True)
+        lista = sorted(lista, key=lambda x: x["variacao"], reverse=True)
         lista = lista[:5]
-        print("Achou moedas")
+        print("Varredura achou")
         print(len(lista))
+        for x in lista:
+            print(x["simbolo"])
+            print(x["variacao"])
         return lista
     except Exception as e:
         print("Erro busca")
@@ -155,7 +166,7 @@ def verificar_saida():
         try:
             info = posicoes[simbolo]
             preco_atual = preco_do_pool(info["chain"], info["pair"])
-            time.sleep(3)
+            time.sleep(2)
             if preco_atual is None:
                 continue
             if preco_atual <= 0:
@@ -195,13 +206,15 @@ def verificar_saida():
 def main():
     global capital
     print("BOT INICIANDO")
-    txt1 = "🤖 ROBO DE MENTIRINHA V2 LIGADO\n"
+    txt1 = "🤖 ROBO VARREDURA LIGADO\n"
     txt1 = txt1 + "━━━━━━━━━━━━━━\n"
-    txt1 = txt1 + "💰 Capital: $1000.00\n"
+    txt1 = txt1 + "💰 Capital: $100.00\n"
+    txt1 = txt1 + "💵 Por trade: $20.00\n"
     txt1 = txt1 + "🎯 Alvo: +8%\n"
     txt1 = txt1 + "🛑 Stop: -5%\n"
+    txt1 = txt1 + "🔍 Varredura: Maiores altas 1h\n"
     txt1 = txt1 + "📊 Max: 3 moedas por vez\n"
-    txt1 = txt1 + "⏰ Checando a cada 2 min"
+    txt1 = txt1 + "⏰ Checando a cada 1 min"
     enviar_msg(txt1)
     while True:
         try:
@@ -215,7 +228,7 @@ def main():
                         continue
                     if len(posicoes) >= 3:
                         break
-                    valor = 50.0
+                    valor = 20.0
                     if capital < valor:
                         break
                     preco = m["preco"]
@@ -237,14 +250,14 @@ def main():
                     texto = texto + "💰 Entrada: $" + str(round(preco, 6)) + "\n"
                     texto = texto + "🎯 Alvo (+8%): $" + str(round(alvo, 6)) + "\n"
                     texto = texto + "🛑 Stop (-5%): $" + str(round(stop, 6)) + "\n"
-                    texto = texto + "📊 Variacao 1h: " + str(round(m["variacao"], 1)) + "%\n"
+                    texto = texto + "📊 Variacao 1h: +" + str(round(m["variacao"], 1)) + "%\n"
                     texto = texto + "📊 Volume 24h: $" + str(round(m["volume"], 0)) + "\n"
-                    texto = texto + "💵 Valor: $50.00\n"
+                    texto = texto + "💵 Valor: $20.00\n"
                     texto = texto + "━━━━━━━━━━━━━━\n"
                     texto = texto + "💰 Capital restante: $" + str(round(capital, 2))
                     enviar_msg(texto)
                     time.sleep(2)
-            time.sleep(120)
+            time.sleep(60)
         except Exception as e:
             print("Erro loop")
             print(e)
