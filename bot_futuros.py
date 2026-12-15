@@ -1,4 +1,7 @@
-import requests, time, os, threading
+import requests
+import time
+import os
+import threading
 from datetime import datetime
 from flask import Flask
 
@@ -6,7 +9,7 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return "ROBO LIGADO", 200
+    return "ROBO LIGADO"
 
 TOKEN = os.environ.get("TOKEN")
 if not TOKEN:
@@ -23,8 +26,7 @@ if TOKEN:
 if CHAT_ID:
     CHAT_ID = str(CHAT_ID).strip()
 
-CAPITAL_INICIAL = 1000.0
-capital = CAPITAL_INICIAL
+capital = 1000.0
 posicoes = {}
 total_vendas = 0
 total_ganhos = 0
@@ -33,24 +35,21 @@ lucro_total = 0.0
 
 def enviar_msg(msg):
     if not TOKEN:
-        print("ERRO TOKEN VAZIO", flush=True)
+        print("ERRO TOKEN VAZIO")
         return
     if not CHAT_ID:
-        print("ERRO CHAT_ID VAZIO", flush=True)
+        print("ERRO CHAT_ID VAZIO")
         return
     try:
         url = "https://api.telegram.org/bot"
-        url = url + TOKEN + "/sendMessage"
-        r = requests.post(
-            url,
-            json={"chat_id": CHAT_ID, "text": msg},
-            timeout=15
-        )
-        print("TELEGRAM RESPOSTA:", flush=True)
-        print(r.status_code, flush=True)
+        url = url + TOKEN
+        url = url + "/sendMessage"
+        r = requests.post(url, json={"chat_id": CHAT_ID, "text": msg}, timeout=15)
+        print("TELEGRAM")
+        print(r.status_code)
     except Exception as e:
-        print("Erro telegram:", flush=True)
-        print(e, flush=True)
+        print("Erro telegram")
+        print(e)
 
 def busca_moedas():
     try:
@@ -60,33 +59,29 @@ def busca_moedas():
             try:
                 base = "https://api.dexscreener.com/latest/dex/search?q="
                 url = base + termo
-                r = requests.get(
-                    url,
-                    timeout=15,
-                    headers={"User-Agent": "Mozilla/5.0"}
-                )
+                r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
                 if r.status_code != 200:
                     continue
                 dados = r.json().get("pairs", [])
                 for p in dados:
                     try:
-                        vol = p.get("volume", {})
-                        vol24 = vol.get("h24", 0)
-                        vol = float(vol24 or 0)
-                        liq_obj = p.get("liquidity", {})
-                        liq_val = liq_obj.get("usd", 0)
-                        liq = float(liq_val or 0)
+                        v1 = p.get("volume", {})
+                        v2 = v1.get("h24", 0)
+                        vol = float(v2 or 0)
+                        l1 = p.get("liquidity", {})
+                        l2 = l1.get("usd", 0)
+                        liq = float(l2 or 0)
                         pc = p.get("priceChange", {})
-                        var_val = pc.get("h1", 0)
-                        var = float(var_val or 0)
-                        base_tok = p.get("baseToken", {})
-                        simbolo = base_tok.get("symbol", "?")
+                        var1 = pc.get("h1", 0)
+                        var = float(var1 or 0)
+                        bt = p.get("baseToken", {})
+                        simbolo = bt.get("symbol", "?")
                         simbolo = simbolo.upper()
-                        preco_val = p.get("priceUsd", 0)
-                        preco = float(preco_val or 0)
+                        pv = p.get("priceUsd", 0)
+                        preco = float(pv or 0)
                         pair = p.get("pairAddress", "")
                         chain = p.get("chainId", "solana")
-                        token_addr = base_tok.get("address", "")
+                        token_addr = bt.get("address", "")
                         if vol > 10000:
                             if liq > 5000:
                                 if preco > 0:
@@ -117,11 +112,130 @@ def busca_moedas():
         lista = []
         for v in vistos.values():
             lista.append(v)
-        lista = sorted(
-            lista,
-            key=lambda x: x["volume"],
-            reverse=True
-        )
+        lista = sorted(lista, key=lambda x: x["volume"], reverse=True)
         lista = lista[:5]
-        print("Achou moedas:", flush=True)
-        print(len(lista
+        print("Achou moedas")
+        print(len(lista))
+        return lista
+    except Exception as e:
+        print("Erro busca")
+        print(e)
+        return []
+
+def preco_do_pool(chain, pair):
+    try:
+        base = "https://api.dexscreener.com/latest/dex/pairs/"
+        url = base + chain + "/" + pair
+        r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        if r.status_code != 200:
+            print("Pool bloqueado")
+            print(r.status_code)
+            return None
+        texto = r.text
+        if texto == "":
+            print("Pool vazio")
+            return None
+        dados = r.json()
+        pairs = dados.get("pairs", [])
+        if not pairs:
+            return None
+        primeiro = pairs[0]
+        pv = primeiro.get("priceUsd", 0)
+        preco = float(pv or 0)
+        return preco
+    except Exception as e:
+        print("Erro preco pool")
+        print(e)
+        return None
+
+def verificar_saida():
+    global capital
+    global total_vendas
+    global total_ganhos
+    global total_perdas
+    global lucro_total
+    for simbolo in list(posicoes.keys()):
+        try:
+            info = posicoes[simbolo]
+            preco_atual = preco_do_pool(info["chain"], info["pair"])
+            if preco_atual is None:
+                continue
+            if preco_atual <= 0:
+                continue
+            entrada = info["entrada"]
+            qtd = info["qtd"]
+            valor_entrada = info["valor"]
+            pnl = preco_atual - entrada
+            pnl_pct = pnl / entrada * 100
+            print("CHECK")
+            print(simbolo)
+            print(pnl_pct)
+            if pnl_pct >= 8 or pnl_pct <= -5:
+                valor_venda = qtd * preco_atual
+                capital = capital + valor_venda
+                lucro_trade = valor_venda - valor_entrada
+                lucro_total = lucro_total + lucro_trade
+                total_vendas = total_vendas + 1
+                if lucro_trade > 0:
+                    total_ganhos = total_ganhos + 1
+                    motivo = "LUCRO +8%"
+                else:
+                    total_perdas = total_perdas + 1
+                    motivo = "STOP -5%"
+                texto = "VENDA " + simbolo + "\n"
+                texto = texto + "Motivo: " + motivo + "\n"
+                texto = texto + "PNL: " + str(round(pnl_pct, 2)) + "%\n"
+                texto = texto + "Capital: " + str(round(capital, 2))
+                enviar_msg(texto)
+                del posicoes[simbolo]
+        except Exception as e:
+            print("Erro saida")
+            print(e)
+
+def main():
+    global capital
+    print("BOT INICIANDO")
+    enviar_msg("ROBO DE MENTIRINHA V2 LIGADO Capital 1000")
+    while True:
+        try:
+            print("Ciclo")
+            print(datetime.now())
+            verificar_saida()
+            if len(posicoes) < 3 and capital > 20:
+                moedas = busca_moedas()
+                for m in moedas:
+                    if m["simbolo"] in posicoes:
+                        continue
+                    if len(posicoes) >= 3:
+                        break
+                    valor = 50.0
+                    if capital < valor:
+                        break
+                    preco = m["preco"]
+                    qtd = valor / preco
+                    novo = {}
+                    novo["entrada"] = preco
+                    novo["qtd"] = qtd
+                    novo["valor"] = valor
+                    novo["pair"] = m["pair"]
+                    novo["chain"] = m["chain"]
+                    posicoes[m["simbolo"]] = novo
+                    capital = capital - valor
+                    texto = "COMPRA " + m["simbolo"] + "\n"
+                    texto = texto + "Preco: " + str(preco) + "\n"
+                    texto = texto + "Capital: " + str(round(capital, 2))
+                    enviar_msg(texto)
+                    time.sleep(2)
+            time.sleep(60)
+        except Exception as e:
+            print("Erro loop")
+            print(e)
+            time.sleep(30)
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 10000))
+    print("Subindo Flask")
+    print(port)
+    t = threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True)
+    t.start()
+    main()
