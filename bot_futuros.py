@@ -1,6 +1,18 @@
-# ROBO PAPER TRADING V2 - FOLGADO - SÓ TESTE, SEM DINHEIRO REAL
-import requests, time, os
+# ROBO PAPER TRADING V2 - FOLGADO - COM PORTA PRO RENDER
+import requests, time, os, threading
 from datetime import datetime
+from flask import Flask
+
+# --- Remendo pra Render não reclamar da porta ---
+app = Flask(__name__)
+@app.route('/')
+def home():
+    return "Robo ligado!"
+def roda_site():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+threading.Thread(target=roda_site, daemon=True).start()
+# ------------------------------------------------
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
@@ -66,7 +78,6 @@ while True:
         compras_hoje = 0
         compradas_hoje = set()
         ultimo_dia = hoje
-
     if posicao is None:
         if compras_hoje >= MAX_POR_DIA:
             print("Ja fez 5 hoje, dormindo...")
