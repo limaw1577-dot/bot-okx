@@ -47,19 +47,93 @@ def enviar_msg(msg):
         print("Erro telegram")
         print(e)
 
+def fmt_preco(p):
+    if p >= 1:
+        return str(round(p, 4))
+    if p >= 0.01:
+        return str(round(p, 6))
+    if p >= 0.0001:
+        return str(round(p, 8))
+    return "{:.10f}".format(p).rstrip("0").rstrip(".")
+
 def busca_moedas():
     try:
         todas = []
-        termos = ["solana", "SOL", "pump", "moon", "pepe", "doge", "shib", "trump"]
+        try:
+            url_b = "https://api.dexscreener.com/token-boosts/top"
+            rb = requests.get(url_b, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            if rb.status_code == 200:
+                boosts = rb.json()
+                if isinstance(boosts, list):
+                    for b in boosts[:10]:
+                        try:
+                            tok = b.get("tokenAddress", "")
+                            ch = b.get("chainId", "solana")
+                            if ch != "solana":
+                                continue
+                            if tok == "":
+                                continue
+                            url_p = "https://api.dexscreener.com/latest/dex/tokens/" + tok
+                            rp = requests.get(url_p, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+                            time.sleep(2)
+                            if rp.status_code != 200:
+                                continue
+                            pares = rp.json().get("pairs", [])
+                            for p in pares:
+                                try:
+                                    v1 = p.get("volume", {})
+                                    v2 = v1.get("h24", 0)
+                                    vol = float(v2 or 0)
+                                    l1 = p.get("liquidity", {})
+                                    l2 = l1.get("usd", 0)
+                                    liq = float(l2 or 0)
+                                    pc = p.get("priceChange", {})
+                                    var5 = pc.get("m5", 0)
+                                    var = float(var5 or 0)
+                                    var1h = pc.get("h1", 0)
+                                    varh = float(var1h or 0)
+                                    bt = p.get("baseToken", {})
+                                    simbolo = bt.get("symbol", "?")
+                                    simbolo = simbolo.upper()
+                                    pv = p.get("priceUsd", 0)
+                                    preco = float(pv or 0)
+                                    pair = p.get("pairAddress", "")
+                                    chain = p.get("chainId", "solana")
+                                    token_addr = bt.get("address", "")
+                                    if vol < 2000:
+                                        continue
+                                    if liq < 2000:
+                                        continue
+                                    if preco <= 0:
+                                        continue
+                                    if pair == "":
+                                        continue
+                                    if var <= 0:
+                                        continue
+                                    item = {}
+                                    item["simbolo"] = simbolo
+                                    item["preco"] = preco
+                                    item["variacao"] = var
+                                    item["variacao_h1"] = varh
+                                    item["volume"] = vol
+                                    item["pair"] = pair
+                                    item["chain"] = chain
+                                    item["token"] = token_addr
+                                    todas.append(item)
+                                except:
+                                    continue
+                        except:
+                            continue
+        except:
+            pass
+        termos = ["solana", "SOL", "pump", "moon", "pepe", "doge", "trump", "bonk"]
         for termo in termos:
             try:
                 base = "https://api.dexscreener.com/latest/dex/search?q="
                 url = base + termo
                 r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
                 if r.status_code != 200:
-                    print("Busca bloqueada")
-                    print(r.status_code)
-                    time.sleep(2)
+                    time.sleep(3)
                     continue
                 dados = r.json().get("pairs", [])
                 for p in dados:
@@ -71,8 +145,10 @@ def busca_moedas():
                         l2 = l1.get("usd", 0)
                         liq = float(l2 or 0)
                         pc = p.get("priceChange", {})
-                        var1 = pc.get("h1", 0)
-                        var = float(var1 or 0)
+                        var5 = pc.get("m5", 0)
+                        var = float(var5 or 0)
+                        var1h = pc.get("h1", 0)
+                        varh = float(var1h or 0)
                         bt = p.get("baseToken", {})
                         simbolo = bt.get("symbol", "?")
                         simbolo = simbolo.upper()
@@ -83,9 +159,9 @@ def busca_moedas():
                         token_addr = bt.get("address", "")
                         if chain != "solana":
                             continue
-                        if vol < 10000:
+                        if vol < 2000:
                             continue
-                        if liq < 5000:
+                        if liq < 2000:
                             continue
                         if preco <= 0:
                             continue
@@ -97,6 +173,7 @@ def busca_moedas():
                         item["simbolo"] = simbolo
                         item["preco"] = preco
                         item["variacao"] = var
+                        item["variacao_h1"] = varh
                         item["volume"] = vol
                         item["pair"] = pair
                         item["chain"] = chain
@@ -104,9 +181,9 @@ def busca_moedas():
                         todas.append(item)
                     except:
                         continue
-                time.sleep(1)
+                time.sleep(2)
             except:
-                time.sleep(1)
+                time.sleep(2)
                 continue
         vistos = {}
         for m in todas:
@@ -123,7 +200,7 @@ def busca_moedas():
             lista.append(v)
         lista = sorted(lista, key=lambda x: x["variacao"], reverse=True)
         lista = lista[:5]
-        print("Varredura achou")
+        print("Varredura agressiva achou")
         print(len(lista))
         for x in lista:
             print(x["simbolo"])
@@ -142,6 +219,9 @@ def preco_do_pool(chain, pair):
         if r.status_code != 200:
             print("Pool bloqueado")
             print(r.status_code)
+            if r.status_code == 429:
+                print("Aguardando 15s por bloqueio")
+                time.sleep(15)
             return None
         texto = r.text
         if texto == "":
@@ -166,7 +246,7 @@ def verificar_saida():
         try:
             info = posicoes[simbolo]
             preco_atual = preco_do_pool(info["chain"], info["pair"])
-            time.sleep(2)
+            time.sleep(3)
             if preco_atual is None:
                 continue
             if preco_atual <= 0:
@@ -191,8 +271,8 @@ def verificar_saida():
                     emoji = "📉"
                 texto = titulo + "\n"
                 texto = texto + "━━━━━━━━━━━━━━\n"
-                texto = texto + "💰 Entrada: $" + str(round(entrada, 6)) + "\n"
-                texto = texto + "💰 Saida: $" + str(round(preco_atual, 6)) + "\n"
+                texto = texto + "💰 Entrada: $" + fmt_preco(entrada) + "\n"
+                texto = texto + "💰 Saida: $" + fmt_preco(preco_atual) + "\n"
                 texto = texto + emoji + " PNL: " + str(round(pnl_pct, 2)) + "%\n"
                 texto = texto + "💵 Lucro trade: $" + str(round(lucro_trade, 2)) + "\n"
                 texto = texto + "━━━━━━━━━━━━━━\n"
@@ -206,15 +286,15 @@ def verificar_saida():
 def main():
     global capital
     print("BOT INICIANDO")
-    txt1 = "🤖 ROBO VARREDURA LIGADO\n"
+    txt1 = "🤖 ROBO AGRESSIVO LIGADO\n"
     txt1 = txt1 + "━━━━━━━━━━━━━━\n"
     txt1 = txt1 + "💰 Capital: $100.00\n"
     txt1 = txt1 + "💵 Por trade: $20.00\n"
     txt1 = txt1 + "🎯 Alvo: +8%\n"
     txt1 = txt1 + "🛑 Stop: -5%\n"
-    txt1 = txt1 + "🔍 Varredura: Maiores altas 1h\n"
+    txt1 = txt1 + "🔥 Varredura: Maiores altas 5min\n"
     txt1 = txt1 + "📊 Max: 3 moedas por vez\n"
-    txt1 = txt1 + "⏰ Checando a cada 1 min"
+    txt1 = txt1 + "⏰ Checando a cada 1 min e meio"
     enviar_msg(txt1)
     while True:
         try:
@@ -247,26 +327,4 @@ def main():
                     capital = capital - valor
                     texto = "🚀 COMPRA - " + m["simbolo"] + "\n"
                     texto = texto + "━━━━━━━━━━━━━━\n"
-                    texto = texto + "💰 Entrada: $" + str(round(preco, 6)) + "\n"
-                    texto = texto + "🎯 Alvo (+8%): $" + str(round(alvo, 6)) + "\n"
-                    texto = texto + "🛑 Stop (-5%): $" + str(round(stop, 6)) + "\n"
-                    texto = texto + "📊 Variacao 1h: +" + str(round(m["variacao"], 1)) + "%\n"
-                    texto = texto + "📊 Volume 24h: $" + str(round(m["volume"], 0)) + "\n"
-                    texto = texto + "💵 Valor: $20.00\n"
-                    texto = texto + "━━━━━━━━━━━━━━\n"
-                    texto = texto + "💰 Capital restante: $" + str(round(capital, 2))
-                    enviar_msg(texto)
-                    time.sleep(2)
-            time.sleep(60)
-        except Exception as e:
-            print("Erro loop")
-            print(e)
-            time.sleep(30)
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    print("Subindo Flask")
-    print(port)
-    t = threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True)
-    t.start()
-    main()
+                    texto = texto + "💰 Entrada: $"
