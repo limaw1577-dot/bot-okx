@@ -286,7 +286,7 @@ def main():
     t += "🛡️ Contrato checado\n"
     t += "⏸ Forte 30min Fraca 2h\n"
     t += "⏰ Preco 30s Busca 3min 30+30\n"
-    t += "🧠 Pausa inteligente 429"
+    t += "🧠 Pausa inteligente 429 v2"
     enviar(t)
     ultima_busca = 0
     while True:
@@ -297,8 +297,8 @@ def main():
                 pode = len(pos) < MAXIMO
                 pode = pode and capital >= VALOR
                 if pode and tomou_429:
-                    print("429, pausou busca")
-                    print("preco segue normal")
+                    print("429 no preco")
+                    print("pausou busca, preco segue")
                     tomou_429 = False
                     ultima_busca = time.time()
                     pode = False
@@ -363,6 +363,7 @@ def main():
                     if tomou_429:
                         print("429 na busca")
                         print("proxima em 6min")
+                        tomou_429 = False
                         ultima_busca = time.time()
                         ultima_busca += 180
             time.sleep(30)
