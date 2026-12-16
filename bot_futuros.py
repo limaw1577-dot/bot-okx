@@ -20,6 +20,15 @@ if not CHAT:
 capital = 100.0
 pos = {}
 pausa = {}
+cache_seg = {}
+REDES = {}
+REDES["ethereum"] = "1"
+REDES["bsc"] = "56"
+REDES["polygon"] = "137"
+REDES["arbitrum"] = "42161"
+REDES["optimism"] = "10"
+REDES["base"] = "8453"
+REDES["avalanche"] = "43114"
 def enviar(msg):
     if not TOKEN:
         return
@@ -86,6 +95,8 @@ def extrai(p):
             return None
         if pair == "":
             return None
+        if tok == "":
+            return None
         if v5 < 2:
             return None
         if v5 > 15:
@@ -127,6 +138,89 @@ def pega(url):
         return r.json()
     except:
         return []
+def seguro_solana(tok):
+    u = "https://api."
+    u += "rugcheck.xyz/v1/"
+    u += "tokens/" + tok
+    u += "/report/summary"
+    try:
+        h = {}
+        h["User-Agent"] = "Mozilla"
+        r = requests.get(
+            u, timeout=20,
+            headers=h)
+        if r.status_code != 200:
+            return "rugcheck falhou"
+        d = r.json()
+        riscos = d.get("risks", [])
+        for risco in riscos:
+            nivel = risco.get(
+                "level", "")
+            if nivel == "danger":
+                nome = risco.get(
+                    "name", "danger")
+                return nome
+        return ""
+    except:
+        return "rugcheck erro"
+def seguro_evm(chain, tok):
+    if chain not in REDES:
+        return "rede desconhecida"
+    cid = REDES[chain]
+    u = "https://api."
+    u += "gopluslabs.io/api/v1/"
+    u += "token_security/"
+    u += cid
+    u += "?contract_addresses="
+    u += tok
+    try:
+        h = {}
+        h["User-Agent"] = "Mozilla"
+        r = requests.get(
+            u, timeout=20,
+            headers=h)
+        if r.status_code != 200:
+            return "goplus falhou"
+        d = r.json()
+        res = d.get("result", {})
+        info = res.get(
+            tok.lower(), {})
+        if not info:
+            return "goplus sem dados"
+        if info.get(
+            "is_honeypot") == "1":
+            return "honeypot"
+        if info.get(
+            "cannot_sell_all") == "1":
+            return "nao vende tudo"
+        if info.get(
+            "hidden_owner") == "1":
+            return "dono escondido"
+        if info.get(
+            "selfdestruct") == "1":
+            return "selfdestruct"
+        venda = num(
+            info.get("sell_tax"))
+        if venda > 0.1:
+            return "taxa venda alta"
+        compra = num(
+            info.get("buy_tax"))
+        if compra > 0.1:
+            return "taxa compra alta"
+        return ""
+    except:
+        return "goplus erro"
+def seguro(chain, tok):
+    chave = chain + tok
+    if chave in cache_seg:
+        return cache_seg[chave]
+    if chain == "solana":
+        motivo = seguro_solana(tok)
+    else:
+        motivo = seguro_evm(
+            chain, tok)
+    cache_seg[chave] = motivo
+    return motivo
 def busca():
     toks = []
     u = "https://api."
@@ -264,6 +358,7 @@ def main():
     t += "🚫 1h +80% ignora\n"
     t += "🚫 24h +100% ignora\n"
     t += "📊 Vol 20k Liq 10k\n"
+    t += "🛡️ Contrato checado\n"
     t += "🛑 Stop -5% subindo\n"
     t += "🔝 Trailing 10 do topo\n"
     t += "⏸ Pausa 2h recompra\n"
@@ -295,6 +390,16 @@ def main():
                                     continue
                             if len(pos) >= 3:
                                 break
+                            motivo = seguro(
+                                m["chain"],
+                                m["tok"])
+                            if motivo != "":
+                                print("REPROVOU",
+                                    m["s"],
+                                    motivo)
+                                continue
+                            print("APROVOU",
+                                m["s"])
                             preco = m["p"]
                             stop = preco * 0.95
                             novo = {}
@@ -311,6 +416,7 @@ def main():
                             t += "━━━━━━━━━━━━━━\n"
                             t += "🌐 Rede: "
                             t += m["chain"] + "\n"
+                            t += "🛡️ Contrato: OK\n"
                             t += "💰 Entrada: $"
                             t += fmt(preco) + "\n"
                             t += "🛑 Stop (-5%): $"
