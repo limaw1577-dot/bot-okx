@@ -6,7 +6,7 @@ from flask import Flask
 app = Flask(__name__)
 VALOR = 15.0
 MAXIMO = 5
-ALVO = 12.0
+ALVO = 100.0
 TOKEN = os.getenv("TOKEN")
 if not TOKEN:
     TOKEN = os.getenv("TELEGRAM_TOKEN")
@@ -230,4 +230,44 @@ def verifica():
         return
     precos = precos_todos()
     for chave in list(pos.keys()):
-        info
+        info = pos[chave]
+        atual = precos.get(info["pair"])
+        if not atual:
+            continue
+        entrada = info["entrada"]
+        pct = (atual - entrada) / entrada * 100
+        if pct > info["topo"]:
+            info["topo"] = pct
+        topo = info["topo"]
+        if topo >= 10:
+            stop_pct = topo - 6
+        elif topo >= 6:
+            stop_pct = 2.0
+        else:
+            stop_pct = -4.0
+        print("CHECK", info["s"], round(pct, 2),
+              "topo", round(topo, 2), "stop", round(stop_pct, 2))
+        if pct >= ALVO or pct <= stop_pct:
+            venda = info["qtd"] * atual
+            capital += venda
+            lucro = venda - VALOR
+            if pct >= ALVO:
+                tit = "🎯 ALVO BATIDO - "
+            elif lucro > 0:
+                tit = "🔒 TRAVA LUCRO - "
+            else:
+                tit = "🛑 VENDA COM STOP - "
+            t = tit + info["s"] + "\n"
+            t += "━━━━━━━━━━━━━━\n"
+            t += "🌐 Rede: " + info["chain"] + "\n"
+            t += "💰 Entrada: $" + fmt(entrada) + "\n"
+            t += "💰 Saida: $" + fmt(atual) + "\n"
+            t += "🔝 Topo: " + sinal(topo) + "%\n"
+            t += "📊 PNL: " + str(round(pct, 2)) + "%\n"
+            t += "💵 Lucro trade: $"
+            t += str(round(lucro, 2)) + "\n"
+            t += "━━━━━━━━━━━━━━\n"
+            t += "💰 Capital agora: $"
+            t += str(round(capital, 2))
+            enviar(t)
+            pausa[chave] =
