@@ -120,7 +120,7 @@ def pega(url):
             print("429 espera 60s")
             time.sleep(60)
             return []
-        time.sleep(4)
+        time.sleep(2)
         if r.status_code != 200:
             print(r.status_code)
             return []
@@ -268,70 +268,76 @@ def main():
     t += "🔝 Trailing 10 do topo\n"
     t += "⏸ Pausa 30min recompra\n"
     t += "📊 Max: 3 moedas\n"
-    t += "⏰ Checando 90s"
+    t += "⏰ Preco 30s Busca 5min"
     enviar(t)
+    ultima_busca = 0
     while True:
         try:
             verifica()
-            if len(pos) < 3:
-                if capital > 20:
-                    moedas = busca()
-                    for m in moedas:
-                        chave = m["s"]
-                        chave += m["chain"]
-                        if chave in pos:
-                            continue
-                        if chave in pausa:
-                            foi = pausa[chave]
-                            passou = time.time()
-                            passou -= foi
-                            if passou < 1800:
+            agora = time.time()
+            passou = agora
+            passou -= ultima_busca
+            if passou >= 300:
+                if len(pos) < 3:
+                    if capital > 20:
+                        ultima_busca = agora
+                        moedas = busca()
+                        for m in moedas:
+                            chave = m["s"]
+                            chave += m["chain"]
+                            if chave in pos:
                                 continue
-                        if len(pos) >= 3:
-                            break
-                        preco = m["p"]
-                        stop = preco * 0.95
-                        novo = {}
-                        novo["s"] = m["s"]
-                        novo["entrada"] = preco
-                        novo["qtd"] = 20 / preco
-                        novo["pair"] = m["pair"]
-                        novo["chain"] = m["chain"]
-                        novo["topo"] = 0.0
-                        pos[chave] = novo
-                        capital -= 20
-                        t = "🚀 COMPRA - "
-                        t += m["s"] + "\n"
-                        t += "━━━━━━━━━━━━━━\n"
-                        t += "🌐 Rede: "
-                        t += m["chain"] + "\n"
-                        t += "💰 Entrada: $"
-                        t += fmt(preco) + "\n"
-                        t += "🛑 Stop (-5%): $"
-                        t += fmt(stop) + "\n"
-                        t += "🔝 Stop sobe "
-                        t += "com o topo\n"
-                        t += "⚡ Alta 5min: "
-                        t += sinal(m["v5"])
-                        t += "%\n"
-                        t += "🔥 Alta 1h: "
-                        t += sinal(m["v1"])
-                        t += "%\n"
-                        t += "🔥 Alta 24h: "
-                        t += sinal(m["v24"])
-                        t += "%\n"
-                        t += "📊 Volume 24h: $"
-                        t += str(round(
-                            m["vol"], 0))
-                        t += "\n"
-                        t += "💵 Valor: $20.00\n"
-                        t += "━━━━━━━━━━━━━━\n"
-                        t += "💰 Capital "
-                        t += "restante: $"
-                        t += str(round(
-                            capital, 2))
-                        enviar(t)
-            time.sleep(90)
+                            if chave in pausa:
+                                foi = pausa[chave]
+                                dif = time.time()
+                                dif -= foi
+                                if dif < 1800:
+                                    continue
+                            if len(pos) >= 3:
+                                break
+                            preco = m["p"]
+                            stop = preco * 0.95
+                            novo = {}
+                            novo["s"] = m["s"]
+                            novo["entrada"] = preco
+                            novo["qtd"] = 20 / preco
+                            novo["pair"] = m["pair"]
+                            novo["chain"] = m["chain"]
+                            novo["topo"] = 0.0
+                            pos[chave] = novo
+                            capital -= 20
+                            t = "🚀 COMPRA - "
+                            t += m["s"] + "\n"
+                            t += "━━━━━━━━━━━━━━\n"
+                            t += "🌐 Rede: "
+                            t += m["chain"] + "\n"
+                            t += "💰 Entrada: $"
+                            t += fmt(preco) + "\n"
+                            t += "🛑 Stop (-5%): $"
+                            t += fmt(stop) + "\n"
+                            t += "🔝 Stop sobe "
+                            t += "com o topo\n"
+                            t += "⚡ Alta 5min: "
+                            t += sinal(m["v5"])
+                            t += "%\n"
+                            t += "🔥 Alta 1h: "
+                            t += sinal(m["v1"])
+                            t += "%\n"
+                            t += "🔥 Alta 24h: "
+                            t += sinal(m["v24"])
+                            t += "%\n"
+                            t += "📊 Volume 24h: $"
+                            t += str(round(
+                                m["vol"], 0))
+                            t += "\n"
+                            t += "💵 Valor: $20.00\n"
+                            t += "━━━━━━━━━━━━━━\n"
+                            t += "💰 Capital "
+                            t += "restante: $"
+                            t += str(round(
+                                capital, 2))
+                            enviar(t)
+            time.sleep(30)
         except Exception as e:
             print("Erro", e)
             time.sleep(30)
