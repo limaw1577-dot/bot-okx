@@ -4,6 +4,8 @@ import os
 import threading
 from flask import Flask
 app = Flask(__name__)
+KP = "pairs"
+KT = "tokenAddress"
 @app.route("/")
 def home():
     return "ROBO LIGADO"
@@ -17,6 +19,7 @@ if not CHAT:
         "TELEGRAM_CHAT_ID")
 capital = 100.0
 pos = {}
+pausa = {}
 def enviar(msg):
     if not TOKEN:
         return
@@ -53,115 +56,139 @@ def num(x):
     if not x:
         return 0.0
     return float(x)
-def pega(url):
+def extrai(p):
     try:
-        h = {}
-        h["Accept"] = "application"
-        h["Accept"] += "/json"
-        r = requests.get(
-            url, timeout=15,
-            headers=h)
-        time.sleep(3)
-        if r.status_code != 200:
-            print(r.status_code)
-            return {}
-        return r.json()
-    except Exception as e:
-        print(e)
-        return {}
-def extrai(item):
-    try:
-        at = item.get(
-            "attributes", {})
-        nome = at.get("name", "?")
-        sim = nome.split("/")[0]
-        sim = sim.strip().upper()
-        preco = num(at.get(
-            "base_token_price_usd"))
-        vol_d = at.get(
-            "volume_usd", {})
-        vol = num(vol_d.get("h24"))
-        liq = num(at.get(
-            "reserve_in_usd"))
-        pc = at.get(
-            "price_change_percentage",
-            {})
+        v = p.get("volume", {})
+        vol = num(v.get("h24"))
+        li = p.get(
+            "liquidity", {})
+        liq = num(li.get("usd"))
+        pc = p.get(
+            "priceChange", {})
         v5 = num(pc.get("m5"))
+        v1 = num(pc.get("h1"))
         v24 = num(pc.get("h24"))
-        pool = at.get("address", "")
-        rel = item.get(
-            "relationships", {})
-        rede_d = rel.get(
-            "network", {})
-        rede_i = rede_d.get(
-            "data", {})
-        chain = rede_i.get("id", "?")
-        base_d = rel.get(
-            "base_token", {})
-        base_i = base_d.get(
-            "data", {})
-        tok = base_i.get("id", "")
-        if vol < 50000:
+        bt = p.get(
+            "baseToken", {})
+        sim = bt.get("symbol", "?")
+        sim = sim.upper()
+        preco = num(
+            p.get("priceUsd"))
+        pair = p.get(
+            "pairAddress", "")
+        chain = p.get("chainId", "?")
+        tok = bt.get("address", "")
+        if vol < 20000:
             return None
-        if liq < 20000:
+        if liq < 10000:
             return None
         if preco <= 0:
             return None
-        if pool == "":
+        if pair == "":
             return None
-        if v24 < 20 and v5 < 5:
+        if v5 < 2:
+            return None
+        if v24 > 100:
+            return None
+        if v1 < 0:
             return None
         it = {}
         it["s"] = sim
         it["p"] = preco
         it["v24"] = v24
         it["v5"] = v5
+        it["v1"] = v1
         it["vol"] = vol
-        it["pair"] = pool
+        it["pair"] = pair
         it["chain"] = chain
         it["tok"] = tok
         return it
     except:
         return None
+def pega(url):
+    try:
+        h = {}
+        h["User-Agent"] = "Mozilla"
+        r = requests.get(
+            url, timeout=15,
+            headers=h)
+        if r.status_code == 429:
+            print("429 espera 60s")
+            time.sleep(60)
+            return []
+        time.sleep(4)
+        if r.status_code != 200:
+            print(r.status_code)
+            return []
+        return r.json()
+    except:
+        return []
 def busca():
+    toks = []
     u = "https://api."
-    u += "geckoterminal.com/"
-    u += "api/v2/networks/"
-    u += "trending_pools"
-    dj = pega(u)
-    dados = dj.get("data", [])
+    u += "dexscreener.com/"
+    u += "token-profiles/"
+    u += "latest/v1"
+    novos = pega(u)
+    if isinstance(novos, list):
+        for b in novos[:20]:
+            tok = b.get(KT, "")
+            if tok:
+                if tok not in toks:
+                    toks.append(tok)
+    u = "https://api."
+    u += "dexscreener.com/"
+    u += "token-boosts/top/v1"
+    boosts = pega(u)
+    if isinstance(boosts, list):
+        for b in boosts[:20]:
+            tok = b.get(KT, "")
+            if tok:
+                if tok not in toks:
+                    toks.append(tok)
     todas = []
-    for item in dados[:20]:
-        it = extrai(item)
-        if it:
-            todas.append(it)
+    if toks:
+        toks = toks[:30]
+        juntos = ",".join(toks)
+        u = "https://api."
+        u += "dexscreener.com/"
+        u += "latest/dex/tokens/"
+        u += juntos
+        dj = pega(u)
+        if dj:
+            pares = dj.get(KP, [])
+            for p in pares:
+                it = extrai(p)
+                if it:
+                    todas.append(it)
     vistos = {}
     for m in todas:
         chave = m["tok"]
+        chave += m["chain"]
         if chave not in vistos:
             vistos[chave] = m
     lista = list(vistos.values())
     lista.sort(
-        key=lambda x: x["v24"],
+        key=lambda x: x["v5"],
         reverse=True)
     lista = lista[:5]
     print("Achou", len(lista))
     return lista
-def preco_pool(chain, pool):
+def preco_pool(chain, pair):
     u = "https://api."
-    u += "geckoterminal.com/"
-    u += "api/v2/networks/"
-    u += chain + "/pools/"
-    u += pool
+    u += "dexscreener.com/"
+    u += "latest/dex/pairs/"
+    u += chain + "/" + pair
     dj = pega(u)
-    dados = dj.get("data", {})
-    at = dados.get(
-        "attributes", {})
-    preco = at.get(
-        "base_token_price_usd")
-    preco = num(preco)
-    if preco <= 0:
+    if not dj:
         return None
+    pares = dj.get(KP, [])
+    if not pares:
+        return None
+    primeiro = pares[0]
+    preco = primeiro.get(
+        "priceUsd")
+    preco = num(preco)
     return preco
 def verifica():
     global capital
@@ -176,8 +203,18 @@ def verifica():
         entrada = info["entrada"]
         pnl = atual - entrada
         pct = pnl / entrada * 100
-        print("CHECK", sim, pct)
-        if pct >= 8 or pct <= -5:
+        if pct > info["topo"]:
+            info["topo"] = pct
+        topo = info["topo"]
+        stop_pct = -5.0
+        if topo >= 15:
+            stop_pct = topo - 10
+        print("CHECK", sim,
+            round(pct, 2),
+            "topo", round(topo, 2),
+            "stop", round(
+                stop_pct, 2))
+        if pct <= stop_pct:
             venda = info["qtd"]
             venda = venda * atual
             capital += venda
@@ -198,6 +235,8 @@ def verifica():
             t += fmt(entrada) + "\n"
             t += "💰 Saida: $"
             t += fmt(atual) + "\n"
+            t += "🔝 Topo: "
+            t += sinal(topo) + "%\n"
             t += em + " PNL: "
             t += str(round(pct, 2))
             t += "%\n"
@@ -208,21 +247,21 @@ def verifica():
             t += "💰 Capital agora: $"
             t += str(round(capital, 2))
             enviar(t)
+            pausa[chave] = time.time()
             del pos[chave]
 def main():
     global capital
-    t = "🤖 ROBO EXPLORADOR "
-    t += "LIGADO\n"
+    t = "🤖 ROBO PUMP LIGADO\n"
     t += "━━━━━━━━━━━━━━\n"
     t += "💰 Capital: $100.00\n"
     t += "💵 Por trade: $20.00\n"
-    t += "🎯 Alvo: +8%\n"
-    t += "🛑 Stop: -5%\n"
-    t += "🌐 Todas as redes\n"
-    t += "📊 Vol 50k Liq 20k\n"
-    t += "🔥 Alta 24h +20% "
-    t += "ou 5min +5%\n"
-    t += "🔥 Trending Gecko\n"
+    t += "🚀 Pega no comeco\n"
+    t += "⚡ 5min +2% ou mais\n"
+    t += "🚫 Ja subiu +100% ignora\n"
+    t += "📊 Vol 20k Liq 10k\n"
+    t += "🛑 Stop -5% subindo\n"
+    t += "🔝 Trailing 10 do topo\n"
+    t += "⏸ Pausa 30min recompra\n"
     t += "📊 Max: 3 moedas\n"
     t += "⏰ Checando 90s"
     enviar(t)
@@ -237,10 +276,15 @@ def main():
                         chave += m["chain"]
                         if chave in pos:
                             continue
+                        if chave in pausa:
+                            foi = pausa[chave]
+                            passou = time.time()
+                            passou -= foi
+                            if passou < 1800:
+                                continue
                         if len(pos) >= 3:
                             break
                         preco = m["p"]
-                        alvo = preco * 1.08
                         stop = preco * 0.95
                         novo = {}
                         novo["s"] = m["s"]
@@ -248,6 +292,7 @@ def main():
                         novo["qtd"] = 20 / preco
                         novo["pair"] = m["pair"]
                         novo["chain"] = m["chain"]
+                        novo["topo"] = 0.0
                         pos[chave] = novo
                         capital -= 20
                         t = "🚀 COMPRA - "
@@ -257,15 +302,18 @@ def main():
                         t += m["chain"] + "\n"
                         t += "💰 Entrada: $"
                         t += fmt(preco) + "\n"
-                        t += "🎯 Alvo (+8%): $"
-                        t += fmt(alvo) + "\n"
                         t += "🛑 Stop (-5%): $"
                         t += fmt(stop) + "\n"
-                        t += "🔥 Alta 24h: "
-                        t += sinal(m["v24"])
-                        t += "%\n"
+                        t += "🔝 Stop sobe "
+                        t += "com o topo\n"
                         t += "⚡ Alta 5min: "
                         t += sinal(m["v5"])
+                        t += "%\n"
+                        t += "🔥 Alta 1h: "
+                        t += sinal(m["v1"])
+                        t += "%\n"
+                        t += "🔥 Alta 24h: "
+                        t += sinal(m["v24"])
                         t += "%\n"
                         t += "📊 Volume 24h: $"
                         t += str(round(
