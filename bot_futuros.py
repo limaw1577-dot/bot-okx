@@ -210,7 +210,8 @@ def precos_todos():
             for p in dj.get("pairs", []) or []:
                 preco = num(p.get("priceUsd"))
                 if preco > 0:
-                    precos[p.get("pairAddress", "")] = preco
+                    par = p.get("pairAddress", "")
+                    precos[par] = preco
     return precos
 def verifica():
     global capital
@@ -234,7 +235,8 @@ def verifica():
         else:
             stop_pct = -4.0
         print("CHECK", info["s"], round(pct, 2),
-              "topo", round(topo, 2), "stop", round(stop_pct, 2))
+              "topo", round(topo, 2),
+              "stop", round(stop_pct, 2))
         if pct >= ALVO or pct <= stop_pct:
             venda = info["qtd"] * atual
             capital += venda
@@ -280,7 +282,7 @@ def main():
     t += "📊 Vol 10k Liq 10k\n"
     t += "🛡️ Contrato checado\n"
     t += "⏸ Forte 30min Fraca 2h\n"
-    t += "⏰ Preco 30s Busca 3min juntas"
+    t += "⏰ Preco 30s Busca 3min 30+30"
     enviar(t)
     ultima_busca = 0
     while True:
@@ -288,4 +290,74 @@ def main():
             verifica()
             passou = time.time() - ultima_busca
             if passou >= 180:
-                if len(pos) < MAX
+                pode = len(pos) < MAXIMO
+                pode = pode and capital >= VALOR
+                if pode:
+                    ultima_busca = time.time()
+                    for m in busca():
+                        chave = m["s"] + m["chain"]
+                        if chave in pos:
+                            continue
+                        if len(pos) >= MAXIMO:
+                            break
+                        if capital < VALOR:
+                            break
+                        if chave in pausa:
+                            dif = time.time()
+                            dif -= pausa[chave]
+                            limite = pausa_tempo.get(
+                                chave, 7200)
+                            if dif < limite:
+                                continue
+                        motivo = seguro(
+                            m["chain"], m["tok"])
+                        if motivo:
+                            print("REPROVOU",
+                                  m["s"], motivo)
+                            continue
+                        print("APROVOU", m["s"])
+                        preco = m["p"]
+                        novo = {}
+                        novo["s"] = m["s"]
+                        novo["entrada"] = preco
+                        novo["qtd"] = VALOR / preco
+                        novo["pair"] = m["pair"]
+                        novo["chain"] = m["chain"]
+                        novo["topo"] = 0.0
+                        pos[chave] = novo
+                        capital -= VALOR
+                        t = "🚀 COMPRA - " + m["s"] + "\n"
+                        t += "━━━━━━━━━━━━━━\n"
+                        t += "🌐 Rede: " + m["chain"] + "\n"
+                        t += "🛡️ Contrato: OK\n"
+                        t += "💰 Entrada: $"
+                        t += fmt(preco) + "\n"
+                        t += "🎯 Sem teto, busca 30%+\n"
+                        t += "🛑 Stop (-4%): $"
+                        t += fmt(preco * 0.96) + "\n"
+                        t += "🔒 Trava +2% se topo +6%\n"
+                        t += "🔒 Topo +10% trava topo-6\n"
+                        t += "⚡ Alta 5min: "
+                        t += sinal(m["v5"]) + "%\n"
+                        t += "🔥 Alta 1h: "
+                        t += sinal(m["v1"]) + "%\n"
+                        t += "🔥 Alta 24h: "
+                        t += sinal(m["v24"]) + "%\n"
+                        t += "📊 Volume 24h: $"
+                        t += str(round(m["vol"], 0)) + "\n"
+                        t += "💵 Valor: $15.00\n"
+                        t += "━━━━━━━━━━━━━━\n"
+                        t += "💰 Capital restante: $"
+                        t += str(round(capital, 2))
+                        enviar(t)
+            time.sleep(30)
+        except Exception as e:
+            print("Erro", e)
+            time.sleep(30)
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 10000))
+    def sobe():
+        app.run(host="0.0.0.0", port=port)
+    th = threading.Thread(target=sobe, daemon=True)
+    th.start()
+    main()
