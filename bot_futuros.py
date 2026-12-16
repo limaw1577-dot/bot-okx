@@ -18,6 +18,7 @@ pos = {}
 pausa = {}
 pausa_tempo = {}
 cache_seg = {}
+tomou_429 = False
 REDES = {}
 REDES["ethereum"] = "1"
 REDES["bsc"] = "56"
@@ -92,11 +93,13 @@ def extrai(p):
     except:
         return None
 def pega(url):
+    global tomou_429
     try:
         h = {"User-Agent": "Mozilla"}
         r = requests.get(url, timeout=15, headers=h)
         if r.status_code == 429:
             print("429 pulou")
+            tomou_429 = True
             return []
         time.sleep(1)
         if r.status_code != 200:
@@ -265,7 +268,7 @@ def verifica():
                 pausa_tempo[chave] = 7200
             del pos[chave]
 def main():
-    global capital
+    global capital, tomou_429
     t = "🤖 ROBO PUMP LIGADO\n"
     t += "━━━━━━━━━━━━━━\n"
     t += "💰 Capital: $100.00\n"
@@ -282,7 +285,8 @@ def main():
     t += "📊 Vol 10k Liq 10k\n"
     t += "🛡️ Contrato checado\n"
     t += "⏸ Forte 30min Fraca 2h\n"
-    t += "⏰ Preco 30s Busca 3min 30+30"
+    t += "⏰ Preco 30s Busca 3min 30+30\n"
+    t += "🧠 Pausa inteligente 429"
     enviar(t)
     ultima_busca = 0
     while True:
@@ -292,6 +296,12 @@ def main():
             if passou >= 180:
                 pode = len(pos) < MAXIMO
                 pode = pode and capital >= VALOR
+                if pode and tomou_429:
+                    print("429, pausou busca")
+                    print("preco segue normal")
+                    tomou_429 = False
+                    ultima_busca = time.time()
+                    pode = False
                 if pode:
                     ultima_busca = time.time()
                     for m in busca():
@@ -350,6 +360,11 @@ def main():
                         t += "💰 Capital restante: $"
                         t += str(round(capital, 2))
                         enviar(t)
+                    if tomou_429:
+                        print("429 na busca")
+                        print("proxima em 6min")
+                        ultima_busca = time.time()
+                        ultima_busca += 180
             time.sleep(30)
         except Exception as e:
             print("Erro", e)
