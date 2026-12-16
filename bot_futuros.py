@@ -18,8 +18,6 @@ pos = {}
 pausa = {}
 pausa_tempo = {}
 cache_seg = {}
-bloqueio_busca = 0
-vez_busca = 0
 REDES = {}
 REDES["ethereum"] = "1"
 REDES["bsc"] = "56"
@@ -93,21 +91,14 @@ def extrai(p):
         return it
     except:
         return None
-def pega(url, eh_busca=False):
-    global bloqueio_busca
-    if eh_busca:
-        if time.time() < bloqueio_busca:
-            print("Busca em espera 429")
-            return []
+def pega(url):
     try:
         h = {"User-Agent": "Mozilla"}
         r = requests.get(url, timeout=15, headers=h)
         if r.status_code == 429:
             print("429 pulou")
-            if eh_busca:
-                bloqueio_busca = time.time() + 120
             return []
-        time.sleep(2)
+        time.sleep(1)
         if r.status_code != 200:
             print(r.status_code)
             return []
@@ -169,26 +160,23 @@ def seguro(chain, tok):
     cache_seg[chave] = motivo
     return motivo
 def busca():
-    global vez_busca
+    toks = []
     fontes = ["token-profiles/latest/v1",
               "token-boosts/top/v1"]
-    caminho = fontes[vez_busca % 2]
-    vez_busca += 1
-    print("Buscando", caminho)
-    toks = []
-    u = "https://api.dexscreener.com/" + caminho
-    dados = pega(u, True)
-    if isinstance(dados, list):
-        for b in dados[:30]:
-            tok = b.get("tokenAddress", "")
-            if tok and tok not in toks:
-                toks.append(tok)
+    for caminho in fontes:
+        u = "https://api.dexscreener.com/" + caminho
+        dados = pega(u)
+        if isinstance(dados, list):
+            for b in dados[:30]:
+                tok = b.get("tokenAddress", "")
+                if tok and tok not in toks:
+                    toks.append(tok)
     todas = []
     for i in range(0, len(toks), 30):
         lote = ",".join(toks[i:i+30])
         u = "https://api.dexscreener.com/"
         u += "latest/dex/tokens/" + lote
-        dj = pega(u, True)
+        dj = pega(u)
         if dj:
             for p in dj.get("pairs", []) or []:
                 it = extrai(p)
@@ -251,9 +239,7 @@ def verifica():
             venda = info["qtd"] * atual
             capital += venda
             lucro = venda - VALOR
-            if pct >= ALVO:
-                tit = "🎯 ALVO BATIDO - "
-            elif lucro > 0:
+            if lucro > 0:
                 tit = "🔒 TRAVA LUCRO - "
             else:
                 tit = "🛑 VENDA COM STOP - "
@@ -270,4 +256,36 @@ def verifica():
             t += "💰 Capital agora: $"
             t += str(round(capital, 2))
             enviar(t)
-            pausa[chave] =
+            pausa[chave] = time.time()
+            if lucro > 0 or topo >= 8:
+                pausa_tempo[chave] = 1800
+            else:
+                pausa_tempo[chave] = 7200
+            del pos[chave]
+def main():
+    global capital
+    t = "🤖 ROBO PUMP LIGADO\n"
+    t += "━━━━━━━━━━━━━━\n"
+    t += "💰 Capital: $100.00\n"
+    t += "💵 Por trade: $15.00\n"
+    t += "📊 Max: 5 moedas\n"
+    t += "🎯 Sem teto, busca 30%+\n"
+    t += "🛑 Stop: -4%\n"
+    t += "🔒 Topo +6% trava +2%\n"
+    t += "🔒 Topo +10% trava topo-6\n"
+    t += "🔁 Reentra apos 30min\n"
+    t += "⚡ 5min +2% a +15%\n"
+    t += "🚫 1h +80% ignora\n"
+    t += "🚫 24h +100% ignora\n"
+    t += "📊 Vol 10k Liq 10k\n"
+    t += "🛡️ Contrato checado\n"
+    t += "⏸ Forte 30min Fraca 2h\n"
+    t += "⏰ Preco 30s Busca 3min juntas"
+    enviar(t)
+    ultima_busca = 0
+    while True:
+        try:
+            verifica()
+            passou = time.time() - ultima_busca
+            if passou >= 180:
+                if len(pos) < MAX
