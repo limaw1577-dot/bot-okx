@@ -88,9 +88,13 @@ def extrai(p):
             return None
         if v5 < 2:
             return None
-        if v24 > 100:
+        if v5 > 15:
             return None
         if v1 < 0:
+            return None
+        if v1 > 80:
+            return None
+        if v24 > 100:
             return None
         it = {}
         it["s"] = sim
@@ -256,8 +260,9 @@ def main():
     t += "💰 Capital: $100.00\n"
     t += "💵 Por trade: $20.00\n"
     t += "🚀 Pega no comeco\n"
-    t += "⚡ 5min +2% ou mais\n"
-    t += "🚫 Ja subiu +100% ignora\n"
+    t += "⚡ 5min +2% a +15%\n"
+    t += "🚫 1h +80% ignora\n"
+    t += "🚫 24h +100% ignora\n"
     t += "📊 Vol 20k Liq 10k\n"
     t += "🛑 Stop -5% subindo\n"
     t += "🔝 Trailing 10 do topo\n"
