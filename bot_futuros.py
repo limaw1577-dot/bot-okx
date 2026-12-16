@@ -4,31 +4,25 @@ import os
 import threading
 from flask import Flask
 app = Flask(__name__)
-VALOR = 2.0
+MARGEM = 10.0
 MAXIMO = 3
-ALVO = 100.0
+LEV = 10
+ALVO = 1.5
+STOP_INICIAL = -1.0
+TRAIL = 1.5
 TOKEN = os.getenv("TOKEN")
 if not TOKEN:
     TOKEN = os.getenv("TELEGRAM_TOKEN")
 CHAT = os.getenv("CHAT_ID")
 if not CHAT:
     CHAT = os.getenv("TELEGRAM_CHAT_ID")
-capital = 10.0
+capital = 100.0
 pos = {}
 pausa = {}
-pausa_tempo = {}
-cache_seg = {}
-REDES = {}
-REDES["ethereum"] = "1"
-REDES["bsc"] = "56"
-REDES["polygon"] = "137"
-REDES["arbitrum"] = "42161"
-REDES["optimism"] = "10"
-REDES["base"] = "8453"
-REDES["avalanche"] = "43114"
+hist = {}
 @app.route("/")
 def home():
-    return "ROBO LIGADO"
+    return "BLOFIN TESTE LIGADO"
 def enviar(msg):
     if not TOKEN or not CHAT:
         return
@@ -44,311 +38,264 @@ def fmt(p):
         return str(round(p, 4))
     if p >= 0.01:
         return str(round(p, 6))
-    if p >= 0.0001:
-        return str(round(p, 8))
-    s = "{:.10f}".format(p)
+    s = "{:.8f}".format(p)
     return s.rstrip("0").rstrip(".")
 def sinal(x):
     if x >= 0:
-        return "+" + str(round(x, 1))
-    return str(round(x, 1))
+        return "+" + str(round(x, 2))
+    return str(round(x, 2))
 def num(x):
-    return float(x) if x else 0.0
-def extrai(p):
     try:
-        vol = num(p.get("volume", {}).get("h24"))
-        liq = num(p.get("liquidity", {}).get("usd"))
-        pc = p.get("priceChange", {})
-        v5 = num(pc.get("m5"))
-        v1 = num(pc.get("h1"))
-        v24 = num(pc.get("h24"))
-        bt = p.get("baseToken", {})
-        preco = num(p.get("priceUsd"))
-        if vol < 5000 or liq < 5000:
-            return None
-        if preco <= 0:
-            return None
-        if not p.get("pairAddress"):
-            return None
-        if not bt.get("address"):
-            return None
-        if v5 < 1 or v5 > 20:
-            return None
-        if v1 < 0 or v1 > 150:
-            return None
-        if v24 > 200:
-            return None
-        it = {}
-        it["s"] = bt.get("symbol", "?").upper()
-        it["p"] = preco
-        it["v5"] = v5
-        it["v1"] = v1
-        it["v24"] = v24
-        it["vol"] = vol
-        it["pair"] = p["pairAddress"]
-        it["chain"] = p.get("chainId", "?")
-        it["tok"] = bt["address"]
-        return it
+        return float(x)
     except:
+        return 0.0
+def tickers():
+    u = "https://openapi.blofin.com"
+    u += "/api/v1/market/tickers"
+    try:
+        h = {"User-Agent": "Mozilla"}
+        r = requests.get(u, timeout=20, headers=h)
+        print("tickers", r.status_code)
+        if r.status_code != 200:
+            return {}
+        dados = r.json().get("data", [])
+        mapa = {}
+        for t in dados:
+            inst = t.get("instId", "")
+            preco = num(t.get("last"))
+            if not preco:
+                preco = num(t.get("lastPrice"))
+            if not inst or preco <= 0:
+                continue
+            bid = num(t.get("bidPrice"))
+            ask = num(t.get("askPrice"))
+            if bid > 0 and ask > 0:
+                spread = (ask - bid) / bid * 100
+                if spread > 0.3:
+                    continue
+            abertura = num(t.get("open24h"))
+            v24 = 0.0
+            if abertura > 0:
+                v24 = (preco - abertura)
+                v24 = v24 / abertura * 100
+            mapa[inst] = (preco, v24)
+        print("moedas", len(mapa))
+        return mapa
+    except Exception as e:
+        print("erro tickers", e)
+        return {}
+def guarda(mapa):
+    agora = time.time()
+    for inst in mapa:
+        preco = mapa[inst][0]
+        if inst not in hist:
+            hist[inst] = []
+        hist[inst].append((agora, preco))
+        corte = agora - 360
+        hist[inst] = [x for x in hist[inst]
+                      if x[0] >= corte]
+def variacao(inst, segundos):
+    lista = hist.get(inst, [])
+    if len(lista) < 2:
         return None
-def pega(url):
-    try:
-        h = {"User-Agent": "Mozilla"}
-        r = requests.get(url, timeout=15, headers=h)
-        if r.status_code == 429:
-            print("429 pulou")
-            return []
-        time.sleep(1)
-        if r.status_code != 200:
-            print(r.status_code)
-            return []
-        return r.json()
-    except:
-        return []
-def seguro_solana(tok):
-    u = "https://api.rugcheck.xyz/v1/tokens/"
-    u += tok + "/report/summary"
-    try:
-        h = {"User-Agent": "Mozilla"}
-        r = requests.get(u, timeout=20, headers=h)
-        if r.status_code != 200:
-            return "rugcheck falhou"
-        for risco in r.json().get("risks", []):
-            if risco.get("level") == "danger":
-                return risco.get("name", "danger")
-        return ""
-    except:
-        return "rugcheck erro"
-def seguro_evm(chain, tok):
-    if chain not in REDES:
-        return "rede desconhecida"
-    u = "https://api.gopluslabs.io/api/v1/"
-    u += "token_security/" + REDES[chain]
-    u += "?contract_addresses=" + tok
-    try:
-        h = {"User-Agent": "Mozilla"}
-        r = requests.get(u, timeout=20, headers=h)
-        if r.status_code != 200:
-            return "goplus falhou"
-        res = r.json().get("result", {})
-        info = res.get(tok.lower(), {})
-        if not info:
-            return "goplus sem dados"
-        if info.get("is_honeypot") == "1":
-            return "honeypot"
-        if info.get("cannot_sell_all") == "1":
-            return "nao vende tudo"
-        if info.get("hidden_owner") == "1":
-            return "dono escondido"
-        if info.get("selfdestruct") == "1":
-            return "selfdestruct"
-        if num(info.get("sell_tax")) > 0.1:
-            return "taxa venda alta"
-        if num(info.get("buy_tax")) > 0.1:
-            return "taxa compra alta"
-        return ""
-    except:
-        return "goplus erro"
-def seguro(chain, tok):
-    chave = chain + tok
-    if chave in cache_seg:
-        return cache_seg[chave]
-    if chain == "solana":
-        motivo = seguro_solana(tok)
-    else:
-        motivo = seguro_evm(chain, tok)
-    cache_seg[chave] = motivo
-    return motivo
-def busca():
-    toks = []
-    fontes = ["token-profiles/latest/v1",
-              "token-boosts/top/v1"]
-    for caminho in fontes:
-        u = "https://api.dexscreener.com/" + caminho
-        dados = pega(u)
-        if isinstance(dados, list):
-            for b in dados[:30]:
-                tok = b.get("tokenAddress", "")
-                if tok and tok not in toks:
-                    toks.append(tok)
-    todas = []
-    for i in range(0, len(toks), 30):
-        lote = ",".join(toks[i:i+30])
-        u = "https://api.dexscreener.com/"
-        u += "latest/dex/tokens/" + lote
-        dj = pega(u)
-        if dj:
-            for p in dj.get("pairs", []) or []:
-                it = extrai(p)
-                if it:
-                    todas.append(it)
-    vistos = {}
-    for m in todas:
-        chave = m["tok"] + m["chain"]
-        if chave not in vistos:
-            vistos[chave] = m
-    lista = list(vistos.values())
-    lista.sort(key=lambda x: x["v5"], reverse=True)
-    lista = lista[:8]
-    print("Achou", len(lista))
-    return lista
-def precos_todos():
-    precos = {}
-    por_rede = {}
-    for info in pos.values():
-        rede = info["chain"]
-        if rede not in por_rede:
-            por_rede[rede] = []
-        por_rede[rede].append(info["pair"])
-    for rede in por_rede:
-        pares = ",".join(por_rede[rede])
-        u = "https://api.dexscreener.com/"
-        u += "latest/dex/pairs/"
-        u += rede + "/" + pares
-        dj = pega(u)
-        if dj:
-            for p in dj.get("pairs", []) or []:
-                preco = num(p.get("priceUsd"))
-                if preco > 0:
-                    par = p.get("pairAddress", "")
-                    precos[par] = preco
-    return precos
-def verifica():
+    agora, atual = lista[-1]
+    alvo = agora - segundos
+    antigo = None
+    for t, p in lista:
+        if t <= alvo:
+            antigo = p
+        else:
+            break
+    if not antigo:
+        return None
+    return (atual - antigo) / antigo * 100
+def preco_alvo(entrada, lado, pct):
+    if lado == "LONG":
+        return entrada * (1 + pct / 100)
+    return entrada * (1 - pct / 100)
+def verifica(mapa):
     global capital
-    if not pos:
-        return
-    precos = precos_todos()
-    for chave in list(pos.keys()):
-        info = pos[chave]
-        atual = precos.get(info["pair"])
-        if not atual:
+    for inst in list(pos.keys()):
+        if inst not in mapa:
             continue
+        info = pos[inst]
+        lado = info["lado"]
         entrada = info["entrada"]
-        pct = (atual - entrada) / entrada * 100
+        atual = mapa[inst][0]
+        if lado == "LONG":
+            pct = (atual - entrada)
+            pct = pct / entrada * 100
+        else:
+            pct = (entrada - atual)
+            pct = pct / entrada * 100
         if pct > info["topo"]:
             info["topo"] = pct
         topo = info["topo"]
-        if topo >= 10:
-            stop_pct = topo - 6
-        elif topo >= 6:
-            stop_pct = 2.0
-        else:
-            stop_pct = -4.0
-        print("CHECK", info["s"], round(pct, 2),
-              "topo", round(topo, 2),
-              "stop", round(stop_pct, 2))
-        if pct >= ALVO or pct <= stop_pct:
-            venda = info["qtd"] * atual
-            capital += venda
-            lucro = venda - VALOR
-            if lucro > 0:
-                tit = "🔒 TRAVA LUCRO - "
-            else:
-                tit = "🛑 VENDA COM STOP - "
-            t = tit + info["s"] + "\n"
+        if not info["parcial"] and pct >= ALVO:
+            info["parcial"] = True
+            lucro = MARGEM * 0.5 * LEV * pct / 100
+            lucro -= MARGEM * 0.5 * LEV * 0.001
+            info["lucro_parcial"] = lucro
+            capital += MARGEM * 0.5 + lucro
+            t = "🎯 BLOFIN ALVO 1 - " + inst + "\n"
             t += "━━━━━━━━━━━━━━\n"
-            t += "🌐 Rede: " + info["chain"] + "\n"
+            t += "📈 " + lado + " " + str(LEV) + "x\n"
+            t += "✅ Vendeu 50% no alvo\n"
+            t += "💰 Entrada: $" + fmt(entrada) + "\n"
+            t += "💰 Agora: $" + fmt(atual) + "\n"
+            t += "📊 Preco a favor: "
+            t += sinal(pct) + "%\n"
+            t += "💵 Embolsou: $"
+            t += str(round(lucro, 2)) + "\n"
+            t += "🔒 Stop do resto: ENTRADA\n"
+            t += "📈 Stop vai acompanhando o topo"
+            enviar(t)
+        if info["parcial"]:
+            stop_pct = topo - TRAIL
+            if stop_pct < 0:
+                stop_pct = 0.0
+        else:
+            stop_pct = STOP_INICIAL
+        print("CHECK", inst, lado,
+              round(pct, 2), "topo",
+              round(topo, 2), "stop",
+              round(stop_pct, 2))
+        if pct <= stop_pct:
+            resto = 0.5
+            if not info["parcial"]:
+                resto = 1.0
+            lucro = MARGEM * resto * LEV * pct / 100
+            lucro -= MARGEM * resto * LEV * 0.001
+            capital += MARGEM * resto + lucro
+            total = lucro + info["lucro_parcial"]
+            if total > 0:
+                tit = "🔒 BLOFIN SAIU LUCRO - "
+            else:
+                tit = "🛑 BLOFIN STOP - "
+            t = tit + inst + "\n"
+            t += "━━━━━━━━━━━━━━\n"
+            t += "📈 " + lado + " " + str(LEV) + "x\n"
             t += "💰 Entrada: $" + fmt(entrada) + "\n"
             t += "💰 Saida: $" + fmt(atual) + "\n"
-            t += "🔝 Topo: " + sinal(topo) + "%\n"
-            t += "📊 PNL: " + str(round(pct, 2)) + "%\n"
-            t += "💵 Lucro trade: $"
-            t += str(round(lucro, 2)) + "\n"
+            t += "🔝 Topo a favor: "
+            t += sinal(topo) + "%\n"
+            t += "📊 Saida a favor: "
+            t += sinal(pct) + "%\n"
+            if info["parcial"]:
+                t += "🎯 Parcial: $"
+                t += str(round(info["lucro_parcial"], 2))
+                t += "\n"
+            t += "💵 Lucro total: $"
+            t += str(round(total, 2)) + "\n"
             t += "━━━━━━━━━━━━━━\n"
-            t += "💰 Capital agora: $"
+            t += "💰 Capital teste: $"
             t += str(round(capital, 2))
             enviar(t)
-            pausa[chave] = time.time()
-            if lucro > 0 or topo >= 8:
-                pausa_tempo[chave] = 900
-            else:
-                pausa_tempo[chave] = 1800
-            del pos[chave]
-def main():
+            pausa[inst] = time.time()
+            del pos[inst]
+def procura(mapa):
     global capital
-    t = "🤖 ROBO PUMP LIGADO\n"
+    if len(pos) >= MAXIMO:
+        return
+    if capital < MARGEM:
+        return
+    candidatos = []
+    for inst in mapa:
+        if inst in pos:
+            continue
+        if inst in pausa:
+            if time.time() - pausa[inst] < 900:
+                continue
+        preco, v24 = mapa[inst]
+        v1 = variacao(inst, 60)
+        v3 = variacao(inst, 180)
+        v5 = variacao(inst, 300)
+        if v1 is None or v3 is None:
+            continue
+        if v5 is not None and abs(v5) > 8:
+            continue
+        if v1 >= 0.6 and v3 >= 1.2:
+            candidatos.append((abs(v3), inst,
+                               "LONG", v1, v3, v5, v24))
+        elif v1 <= -0.6 and v3 <= -1.2:
+            candidatos.append((abs(v3), inst,
+                               "SHORT", v1, v3, v5, v24))
+    candidatos.sort(reverse=True)
+    print("arranques", len(candidatos))
+    for item in candidatos:
+        if len(pos) >= MAXIMO:
+            break
+        if capital < MARGEM:
+            break
+        inst = item[1]
+        lado = item[2]
+        v1 = item[3]
+        v3 = item[4]
+        v5 = item[5]
+        v24 = item[6]
+        preco = mapa[inst][0]
+        novo = {}
+        novo["lado"] = lado
+        novo["entrada"] = preco
+        novo["topo"] = 0.0
+        novo["parcial"] = False
+        novo["lucro_parcial"] = 0.0
+        pos[inst] = novo
+        capital -= MARGEM
+        if lado == "LONG":
+            t = "🚀 BLOFIN SINAL LONG - "
+        else:
+            t = "🔻 BLOFIN SINAL SHORT - "
+        t += inst + "\n"
+        t += "━━━━━━━━━━━━━━\n"
+        t += "🧪 Teste, sem dinheiro\n"
+        t += "📈 " + lado + " " + str(LEV) + "x"
+        t += " Margem $10 Posicao $100\n"
+        t += "💰 Entrada: $" + fmt(preco) + "\n"
+        t += "🎯 Alvo 1 +1.5%: $"
+        t += fmt(preco_alvo(preco, lado, ALVO))
+        t += " vende 50%\n"
+        t += "🛑 Stop -1%: $"
+        t += fmt(preco_alvo(preco, lado, -1.0))
+        t += "\n"
+        t += "🔒 Bateu alvo: stop na entrada\n"
+        t += "📈 Depois stop 1.5% atras do topo\n"
+        t += "⚡ Arranque 1min: "
+        t += sinal(v1) + "%\n"
+        t += "⚡ Arranque 3min: "
+        t += sinal(v3) + "%\n"
+        if v5 is not None:
+            t += "🔥 5min: " + sinal(v5) + "%\n"
+        t += "🔥 24h: " + sinal(v24) + "%\n"
+        t += "━━━━━━━━━━━━━━\n"
+        t += "💰 Capital teste livre: $"
+        t += str(round(capital, 2))
+        enviar(t)
+def main():
+    t = "🤖 BLOFIN TESTE LIGADO\n"
     t += "━━━━━━━━━━━━━━\n"
-    t += "💰 Capital: $10.00\n"
-    t += "💵 Por trade: $2.00\n"
-    t += "📊 Max: 3 moedas\n"
-    t += "🎯 Sem teto, busca 30%+\n"
-    t += "🛑 Stop: -4%\n"
-    t += "🔒 Topo +6% trava +2%\n"
-    t += "🔒 Topo +10% trava topo-6\n"
-    t += "⚡ 5min +1% a +20%\n"
-    t += "🚫 1h +150% ignora\n"
-    t += "🚫 24h +200% ignora\n"
-    t += "📊 Vol 5k Liq 5k\n"
-    t += "🛡️ Contrato checado\n"
-    t += "⏸ Forte 15min Fraca 30min\n"
-    t += "⏰ Preco 30s Busca 2min 30+30"
+    t += "🧪 So mentirinha, sem dinheiro\n"
+    t += "💰 Capital teste: $100.00\n"
+    t += "💵 Margem: $10.00 x 10x\n"
+    t += "📊 Max: 3 posicoes\n"
+    t += "🚀 LONG arranque pra cima\n"
+    t += "🔻 SHORT arranque pra baixo\n"
+    t += "⚡ 1min 0.6% e 3min 1.2%\n"
+    t += "🎯 Alvo +1.5% vende 50%\n"
+    t += "🔒 Stop sobe pra entrada\n"
+    t += "📈 Stop 1.5% atras do topo\n"
+    t += "🛑 Stop inicial -1%\n"
+    t += "⏸ Pausa 15min apos sair\n"
+    t += "⏰ Todas moedas a cada 30s\n"
+    t += "⏳ Aquecimento 3min"
     enviar(t)
-    ultima_busca = 0
     while True:
         try:
-            verifica()
-            passou = time.time() - ultima_busca
-            if passou >= 120:
-                pode = len(pos) < MAXIMO
-                pode = pode and capital >= VALOR
-                if pode:
-                    ultima_busca = time.time()
-                    for m in busca():
-                        chave = m["s"] + m["chain"]
-                        if chave in pos:
-                            continue
-                        if len(pos) >= MAXIMO:
-                            break
-                        if capital < VALOR:
-                            break
-                        if chave in pausa:
-                            dif = time.time()
-                            dif -= pausa[chave]
-                            limite = pausa_tempo.get(
-                                chave, 1800)
-                            if dif < limite:
-                                continue
-                        motivo = seguro(
-                            m["chain"], m["tok"])
-                        if motivo:
-                            print("REPROVOU",
-                                  m["s"], motivo)
-                            continue
-                        print("APROVOU", m["s"])
-                        preco = m["p"]
-                        novo = {}
-                        novo["s"] = m["s"]
-                        novo["entrada"] = preco
-                        novo["qtd"] = VALOR / preco
-                        novo["pair"] = m["pair"]
-                        novo["chain"] = m["chain"]
-                        novo["topo"] = 0.0
-                        pos[chave] = novo
-                        capital -= VALOR
-                        t = "🚀 COMPRA - " + m["s"] + "\n"
-                        t += "━━━━━━━━━━━━━━\n"
-                        t += "🌐 Rede: " + m["chain"] + "\n"
-                        t += "🛡️ Contrato: OK\n"
-                        t += "💰 Entrada: $"
-                        t += fmt(preco) + "\n"
-                        t += "🎯 Sem teto, busca 30%+\n"
-                        t += "🛑 Stop (-4%): $"
-                        t += fmt(preco * 0.96) + "\n"
-                        t += "🔒 Trava +2% se topo +6%\n"
-                        t += "🔒 Topo +10% trava topo-6\n"
-                        t += "⚡ Alta 5min: "
-                        t += sinal(m["v5"]) + "%\n"
-                        t += "🔥 Alta 1h: "
-                        t += sinal(m["v1"]) + "%\n"
-                        t += "🔥 Alta 24h: "
-                        t += sinal(m["v24"]) + "%\n"
-                        t += "📊 Volume 24h: $"
-                        t += str(round(m["vol"], 0)) + "\n"
-                        t += "💵 Valor: $2.00\n"
-                        t += "━━━━━━━━━━━━━━\n"
-                        t += "💰 Capital restante: $"
-                        t += str(round(capital, 2))
-                        enviar(t)
+            mapa = tickers()
+            if mapa:
+                guarda(mapa)
+                verifica(mapa)
+                procura(mapa)
             time.sleep(30)
         except Exception as e:
             print("Erro", e)
