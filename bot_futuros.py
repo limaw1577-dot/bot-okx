@@ -4,8 +4,8 @@ import os
 import threading
 from flask import Flask
 app = Flask(__name__)
-VALOR = 15.0
-MAXIMO = 5
+VALOR = 2.0
+MAXIMO = 3
 ALVO = 100.0
 TOKEN = os.getenv("TOKEN")
 if not TOKEN:
@@ -13,12 +13,11 @@ if not TOKEN:
 CHAT = os.getenv("CHAT_ID")
 if not CHAT:
     CHAT = os.getenv("TELEGRAM_CHAT_ID")
-capital = 100.0
+capital = 10.0
 pos = {}
 pausa = {}
 pausa_tempo = {}
 cache_seg = {}
-tomou_429 = False
 REDES = {}
 REDES["ethereum"] = "1"
 REDES["bsc"] = "56"
@@ -65,7 +64,7 @@ def extrai(p):
         v24 = num(pc.get("h24"))
         bt = p.get("baseToken", {})
         preco = num(p.get("priceUsd"))
-        if vol < 10000 or liq < 10000:
+        if vol < 5000 or liq < 5000:
             return None
         if preco <= 0:
             return None
@@ -73,11 +72,11 @@ def extrai(p):
             return None
         if not bt.get("address"):
             return None
-        if v5 < 2 or v5 > 15:
+        if v5 < 1 or v5 > 20:
             return None
-        if v1 < 0 or v1 > 80:
+        if v1 < 0 or v1 > 150:
             return None
-        if v24 > 100:
+        if v24 > 200:
             return None
         it = {}
         it["s"] = bt.get("symbol", "?").upper()
@@ -93,13 +92,11 @@ def extrai(p):
     except:
         return None
 def pega(url):
-    global tomou_429
     try:
         h = {"User-Agent": "Mozilla"}
         r = requests.get(url, timeout=15, headers=h)
         if r.status_code == 429:
             print("429 pulou")
-            tomou_429 = True
             return []
         time.sleep(1)
         if r.status_code != 200:
@@ -263,45 +260,37 @@ def verifica():
             enviar(t)
             pausa[chave] = time.time()
             if lucro > 0 or topo >= 8:
-                pausa_tempo[chave] = 1800
+                pausa_tempo[chave] = 900
             else:
-                pausa_tempo[chave] = 7200
+                pausa_tempo[chave] = 1800
             del pos[chave]
 def main():
-    global capital, tomou_429
+    global capital
     t = "🤖 ROBO PUMP LIGADO\n"
     t += "━━━━━━━━━━━━━━\n"
-    t += "💰 Capital: $100.00\n"
-    t += "💵 Por trade: $15.00\n"
-    t += "📊 Max: 5 moedas\n"
+    t += "💰 Capital: $10.00\n"
+    t += "💵 Por trade: $2.00\n"
+    t += "📊 Max: 3 moedas\n"
     t += "🎯 Sem teto, busca 30%+\n"
     t += "🛑 Stop: -4%\n"
     t += "🔒 Topo +6% trava +2%\n"
     t += "🔒 Topo +10% trava topo-6\n"
-    t += "🔁 Reentra apos 30min\n"
-    t += "⚡ 5min +2% a +15%\n"
-    t += "🚫 1h +80% ignora\n"
-    t += "🚫 24h +100% ignora\n"
-    t += "📊 Vol 10k Liq 10k\n"
+    t += "⚡ 5min +1% a +20%\n"
+    t += "🚫 1h +150% ignora\n"
+    t += "🚫 24h +200% ignora\n"
+    t += "📊 Vol 5k Liq 5k\n"
     t += "🛡️ Contrato checado\n"
-    t += "⏸ Forte 30min Fraca 2h\n"
-    t += "⏰ Preco 30s Busca 3min 30+30\n"
-    t += "🧠 Pausa inteligente 429 v2"
+    t += "⏸ Forte 15min Fraca 30min\n"
+    t += "⏰ Preco 30s Busca 2min 30+30"
     enviar(t)
     ultima_busca = 0
     while True:
         try:
             verifica()
             passou = time.time() - ultima_busca
-            if passou >= 180:
+            if passou >= 120:
                 pode = len(pos) < MAXIMO
                 pode = pode and capital >= VALOR
-                if pode and tomou_429:
-                    print("429 no preco")
-                    print("pausou busca, preco segue")
-                    tomou_429 = False
-                    ultima_busca = time.time()
-                    pode = False
                 if pode:
                     ultima_busca = time.time()
                     for m in busca():
@@ -316,7 +305,7 @@ def main():
                             dif = time.time()
                             dif -= pausa[chave]
                             limite = pausa_tempo.get(
-                                chave, 7200)
+                                chave, 1800)
                             if dif < limite:
                                 continue
                         motivo = seguro(
@@ -355,17 +344,11 @@ def main():
                         t += sinal(m["v24"]) + "%\n"
                         t += "📊 Volume 24h: $"
                         t += str(round(m["vol"], 0)) + "\n"
-                        t += "💵 Valor: $15.00\n"
+                        t += "💵 Valor: $2.00\n"
                         t += "━━━━━━━━━━━━━━\n"
                         t += "💰 Capital restante: $"
                         t += str(round(capital, 2))
                         enviar(t)
-                    if tomou_429:
-                        print("429 na busca")
-                        print("proxima em 6min")
-                        tomou_429 = False
-                        ultima_busca = time.time()
-                        ultima_busca += 180
             time.sleep(30)
         except Exception as e:
             print("Erro", e)
