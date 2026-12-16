@@ -6,6 +6,8 @@ TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 CHAT = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 capital = 100.0
 pos, pausa, pausa_tempo, cache_seg = {}, {}, {}, {}
+bloqueio_busca = 0
+vez_busca = 0
 REDES = {"ethereum":"1","bsc":"56","polygon":"137","arbitrum":"42161","optimism":"10","base":"8453","avalanche":"43114"}
 @app.route("/")
 def home(): return "ROBO LIGADO"
@@ -35,12 +37,17 @@ def extrai(p):
         if v5 < 2 or v5 > 15 or v1 < 0 or v1 > 80 or v24 > 100: return None
         return {"s":bt.get("symbol","?").upper(),"p":preco,"v5":v5,"v1":v1,"v24":v24,"vol":vol,"pair":p["pairAddress"],"chain":p.get("chainId","?"),"tok":bt["address"]}
     except: return None
-def pega(url):
+def pega(url, eh_busca=False):
+    global bloqueio_busca
+    if eh_busca and time.time() < bloqueio_busca:
+        print("Busca em espera 429"); return []
     try:
         r = requests.get(url, timeout=15, headers={"User-Agent":"Mozilla"})
         if r.status_code == 429:
-            print("429 pulou"); return []
-        time.sleep(1)
+            print("429 pulou")
+            if eh_busca: bloqueio_busca = time.time() + 120
+            return []
+        time.sleep(2)
         if r.status_code != 200:
             print(r.status_code); return []
         return r.json()
@@ -77,17 +84,21 @@ def seguro(chain, tok):
     cache_seg[chave] = motivo
     return motivo
 def busca():
+    global vez_busca
+    fontes = ["token-profiles/latest/v1","token-boosts/top/v1"]
+    caminho = fontes[vez_busca % 2]
+    vez_busca += 1
+    print("Buscando", caminho)
     toks = []
-    for caminho in ["token-profiles/latest/v1","token-boosts/top/v1"]:
-        dados = pega("https://api.dexscreener.com/" + caminho)
-        if isinstance(dados, list):
-            for b in dados[:30]:
-                tok = b.get("tokenAddress","")
-                if tok and tok not in toks: toks.append(tok)
+    dados = pega("https://api.dexscreener.com/" + caminho, True)
+    if isinstance(dados, list):
+        for b in dados[:30]:
+            tok = b.get("tokenAddress","")
+            if tok and tok not in toks: toks.append(tok)
     todas = []
     for i in range(0, len(toks), 30):
         lote = ",".join(toks[i:i+30])
-        dj = pega("https://api.dexscreener.com/latest/dex/tokens/" + lote)
+        dj = pega("https://api.dexscreener.com/latest/dex/tokens/" + lote, True)
         if dj:
             for p in dj.get("pairs",[]) or []:
                 it = extrai(p)
@@ -135,7 +146,7 @@ def verifica():
             del pos[chave]
 def main():
     global capital
-    enviar("🤖 ROBO PUMP LIGADO\n━━━━━━━━━━━━━━\n💰 Capital: $100.00\n💵 Por trade: $15.00\n📊 Max: 5 moedas\n🎯 Alvo: +12%\n🛑 Stop: -4%\n🔒 Topo +6% trava +2%\n🔁 Reentra apos 30min\n⚡ 5min +2% a +15%\n🚫 1h +80% ignora\n🚫 24h +100% ignora\n📊 Vol 10k Liq 10k\n🛡️ Contrato checado\n⏸ Forte 30min Fraca 2h\n⏰ Preco 30s Busca 3min")
+    enviar("🤖 ROBO PUMP LIGADO\n━━━━━━━━━━━━━━\n💰 Capital: $100.00\n💵 Por trade: $15.00\n📊 Max: 5 moedas\n🎯 Alvo: +12%\n🛑 Stop: -4%\n🔒 Topo +6% trava +2%\n🔁 Reentra apos 30min\n⚡ 5min +2% a +15%\n🚫 1h +80% ignora\n🚫 24h +100% ignora\n📊 Vol 10k Liq 10k\n🛡️ Contrato checado\n⏸ Forte 30min Fraca 2h\n⏰ Preco 30s Busca 3min alternando\n🚦 Anti-429 ligado")
     ultima_busca = 0
     while True:
         try:
