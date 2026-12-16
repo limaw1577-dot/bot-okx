@@ -6,6 +6,9 @@ from flask import Flask
 app = Flask(__name__)
 KP = "pairs"
 KT = "tokenAddress"
+VALOR = 15.0
+MAXIMO = 5
+ALVO = 12.0
 @app.route("/")
 def home():
     return "ROBO LIGADO"
@@ -129,10 +132,9 @@ def pega(url):
             url, timeout=15,
             headers=h)
         if r.status_code == 429:
-            print("429 espera 60s")
-            time.sleep(60)
+            print("429 pulou")
             return []
-        time.sleep(2)
+        time.sleep(1)
         if r.status_code != 200:
             print(r.status_code)
             return []
@@ -270,32 +272,47 @@ def busca():
     lista.sort(
         key=lambda x: x["v5"],
         reverse=True)
-    lista = lista[:5]
+    lista = lista[:8]
     print("Achou", len(lista))
     return lista
-def preco_pool(chain, pair):
-    u = "https://api."
-    u += "dexscreener.com/"
-    u += "latest/dex/pairs/"
-    u += chain + "/" + pair
-    dj = pega(u)
-    if not dj:
-        return None
-    pares = dj.get(KP, [])
-    if not pares:
-        return None
-    primeiro = pares[0]
-    preco = primeiro.get(
-        "priceUsd")
-    preco = num(preco)
-    return preco
+def precos_todos():
+    precos = {}
+    por_rede = {}
+    for chave in pos:
+        info = pos[chave]
+        rede = info["chain"]
+        if rede not in por_rede:
+            por_rede[rede] = []
+        por_rede[rede].append(
+            info["pair"])
+    for rede in por_rede:
+        pares = por_rede[rede]
+        juntos = ",".join(pares)
+        u = "https://api."
+        u += "dexscreener.com/"
+        u += "latest/dex/pairs/"
+        u += rede + "/" + juntos
+        dj = pega(u)
+        if not dj:
+            continue
+        lista = dj.get(KP, [])
+        for p in lista:
+            pair = p.get(
+                "pairAddress", "")
+            preco = num(
+                p.get("priceUsd"))
+            if preco > 0:
+                precos[pair] = preco
+    return precos
 def verifica():
     global capital
+    if not pos:
+        return
+    precos = precos_todos()
     for chave in list(pos.keys()):
         info = pos[chave]
         sim = info["s"]
-        atual = preco_pool(
-            info["chain"],
+        atual = precos.get(
             info["pair"])
         if not atual:
             continue
@@ -305,22 +322,27 @@ def verifica():
         if pct > info["topo"]:
             info["topo"] = pct
         topo = info["topo"]
-        stop_pct = -5.0
-        if topo >= 15:
-            stop_pct = topo - 10
+        stop_pct = -4.0
+        if topo >= 6:
+            stop_pct = 2.0
         print("CHECK", sim,
             round(pct, 2),
             "topo", round(topo, 2),
-            "stop", round(
-                stop_pct, 2))
-        if pct <= stop_pct:
+            "stop", stop_pct)
+        bateu_alvo = pct >= ALVO
+        bateu_stop = pct <= stop_pct
+        if bateu_alvo or bateu_stop:
             venda = info["qtd"]
             venda = venda * atual
             capital += venda
-            lucro = venda - 20
-            if lucro > 0:
-                tit = "✅ VENDA COM "
-                tit += "LUCRO - " + sim
+            lucro = venda - VALOR
+            if bateu_alvo:
+                tit = "🎯 ALVO BATIDO - "
+                tit += sim
+                em = "📈"
+            elif lucro > 0:
+                tit = "🔒 TRAVA LUCRO - "
+                tit += sim
                 em = "📈"
             else:
                 tit = "🛑 VENDA COM "
@@ -349,6 +371,8 @@ def verifica():
             pausa[chave] = time.time()
             if lucro > 0:
                 pausa_tempo[chave] = 1800
+            elif topo >= 8:
+                pausa_tempo[chave] = 1800
             else:
                 pausa_tempo[chave] = 7200
             del pos[chave]
@@ -357,17 +381,18 @@ def main():
     t = "🤖 ROBO PUMP LIGADO\n"
     t += "━━━━━━━━━━━━━━\n"
     t += "💰 Capital: $100.00\n"
-    t += "💵 Por trade: $20.00\n"
-    t += "🚀 Pega no comeco\n"
+    t += "💵 Por trade: $15.00\n"
+    t += "📊 Max: 5 moedas\n"
+    t += "🎯 Alvo: +12%\n"
+    t += "🛑 Stop: -4%\n"
+    t += "🔒 Topo +6% trava +2%\n"
+    t += "🔁 Reentra apos 30min\n"
     t += "⚡ 5min +2% a +15%\n"
     t += "🚫 1h +80% ignora\n"
     t += "🚫 24h +100% ignora\n"
     t += "📊 Vol 20k Liq 10k\n"
     t += "🛡️ Contrato checado\n"
-    t += "🛑 Stop -5% subindo\n"
-    t += "🔝 Trailing 10 do topo\n"
-    t += "⏸ Lucro 30min Stop 2h\n"
-    t += "📊 Max: 3 moedas\n"
+    t += "⏸ Forte 30min Fraca 2h\n"
     t += "⏰ Preco 30s Busca 5min"
     enviar(t)
     ultima_busca = 0
@@ -378,8 +403,8 @@ def main():
             passou = agora
             passou -= ultima_busca
             if passou >= 300:
-                if len(pos) < 3:
-                    if capital > 20:
+                if len(pos) < MAXIMO:
+                    if capital >= VALOR:
                         ultima_busca = agora
                         moedas = busca()
                         for m in moedas:
@@ -395,7 +420,9 @@ def main():
                                     chave, 7200)
                                 if dif < limite:
                                     continue
-                            if len(pos) >= 3:
+                            if len(pos) >= MAXIMO:
+                                break
+                            if capital < VALOR:
                                 break
                             motivo = seguro(
                                 m["chain"],
@@ -408,16 +435,17 @@ def main():
                             print("APROVOU",
                                 m["s"])
                             preco = m["p"]
-                            stop = preco * 0.95
+                            stop = preco * 0.96
+                            alvo = preco * 1.12
                             novo = {}
                             novo["s"] = m["s"]
                             novo["entrada"] = preco
-                            novo["qtd"] = 20 / preco
+                            novo["qtd"] = VALOR / preco
                             novo["pair"] = m["pair"]
                             novo["chain"] = m["chain"]
                             novo["topo"] = 0.0
                             pos[chave] = novo
-                            capital -= 20
+                            capital -= VALOR
                             t = "🚀 COMPRA - "
                             t += m["s"] + "\n"
                             t += "━━━━━━━━━━━━━━\n"
@@ -426,10 +454,12 @@ def main():
                             t += "🛡️ Contrato: OK\n"
                             t += "💰 Entrada: $"
                             t += fmt(preco) + "\n"
-                            t += "🛑 Stop (-5%): $"
+                            t += "🎯 Alvo (+12%): $"
+                            t += fmt(alvo) + "\n"
+                            t += "🛑 Stop (-4%): $"
                             t += fmt(stop) + "\n"
-                            t += "🔝 Stop sobe "
-                            t += "com o topo\n"
+                            t += "🔒 Trava +2% "
+                            t += "se topo +6%\n"
                             t += "⚡ Alta 5min: "
                             t += sinal(m["v5"])
                             t += "%\n"
@@ -443,7 +473,7 @@ def main():
                             t += str(round(
                                 m["vol"], 0))
                             t += "\n"
-                            t += "💵 Valor: $20.00\n"
+                            t += "💵 Valor: $15.00\n"
                             t += "━━━━━━━━━━━━━━\n"
                             t += "💰 Capital "
                             t += "restante: $"
