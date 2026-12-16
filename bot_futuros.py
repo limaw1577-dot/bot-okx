@@ -266,7 +266,7 @@ def main():
     t += "📊 Vol 20k Liq 10k\n"
     t += "🛑 Stop -5% subindo\n"
     t += "🔝 Trailing 10 do topo\n"
-    t += "⏸ Pausa 30min recompra\n"
+    t += "⏸ Pausa 2h recompra\n"
     t += "📊 Max: 3 moedas\n"
     t += "⏰ Preco 30s Busca 5min"
     enviar(t)
@@ -291,7 +291,7 @@ def main():
                                 foi = pausa[chave]
                                 dif = time.time()
                                 dif -= foi
-                                if dif < 1800:
+                                if dif < 7200:
                                     continue
                             if len(pos) >= 3:
                                 break
