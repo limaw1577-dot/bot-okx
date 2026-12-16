@@ -4,8 +4,6 @@ import os
 import threading
 from flask import Flask
 app = Flask(__name__)
-KP = "pairs"
-KT = "tokenAddress"
 @app.route("/")
 def home():
     return "ROBO LIGADO"
@@ -55,34 +53,61 @@ def num(x):
     if not x:
         return 0.0
     return float(x)
-def extrai(p):
+def pega(url):
     try:
-        v = p.get("volume", {})
-        vol = num(v.get("h24"))
-        li = p.get(
-            "liquidity", {})
-        liq = num(li.get("usd"))
-        pc = p.get(
-            "priceChange", {})
+        h = {}
+        h["Accept"] = "application"
+        h["Accept"] += "/json"
+        r = requests.get(
+            url, timeout=15,
+            headers=h)
+        time.sleep(3)
+        if r.status_code != 200:
+            print(r.status_code)
+            return {}
+        return r.json()
+    except Exception as e:
+        print(e)
+        return {}
+def extrai(item):
+    try:
+        at = item.get(
+            "attributes", {})
+        nome = at.get("name", "?")
+        sim = nome.split("/")[0]
+        sim = sim.strip().upper()
+        preco = num(at.get(
+            "base_token_price_usd"))
+        vol_d = at.get(
+            "volume_usd", {})
+        vol = num(vol_d.get("h24"))
+        liq = num(at.get(
+            "reserve_in_usd"))
+        pc = at.get(
+            "price_change_percentage",
+            {})
         v5 = num(pc.get("m5"))
         v24 = num(pc.get("h24"))
-        bt = p.get(
-            "baseToken", {})
-        sim = bt.get("symbol", "?")
-        sim = sim.upper()
-        preco = num(
-            p.get("priceUsd"))
-        pair = p.get(
-            "pairAddress", "")
-        chain = p.get("chainId", "?")
-        tok = bt.get("address", "")
+        pool = at.get("address", "")
+        rel = item.get(
+            "relationships", {})
+        rede_d = rel.get(
+            "network", {})
+        rede_i = rede_d.get(
+            "data", {})
+        chain = rede_i.get("id", "?")
+        base_d = rel.get(
+            "base_token", {})
+        base_i = base_d.get(
+            "data", {})
+        tok = base_i.get("id", "")
         if vol < 50000:
             return None
         if liq < 20000:
             return None
         if preco <= 0:
             return None
-        if pair == "":
+        if pool == "":
             return None
         if v24 < 20 and v5 < 5:
             return None
@@ -92,56 +117,27 @@ def extrai(p):
         it["v24"] = v24
         it["v5"] = v5
         it["vol"] = vol
-        it["pair"] = pair
+        it["pair"] = pool
         it["chain"] = chain
         it["tok"] = tok
         return it
     except:
         return None
-def pega(url):
-    try:
-        h = {}
-        h["User-Agent"] = "Mozilla"
-        r = requests.get(
-            url, timeout=15,
-            headers=h)
-        time.sleep(4)
-        if r.status_code != 200:
-            print(r.status_code)
-            return []
-        return r.json()
-    except:
-        return []
 def busca():
-    todas = []
     u = "https://api."
-    u += "dexscreener.com/"
-    u += "token-boosts/top/v1"
-    boosts = pega(u)
-    toks = []
-    if isinstance(boosts, list):
-        for b in boosts[:20]:
-            tok = b.get(KT, "")
-            if tok:
-                if tok not in toks:
-                    toks.append(tok)
-    if toks:
-        juntos = ",".join(toks)
-        u = "https://api."
-        u += "dexscreener.com/"
-        u += "latest/dex/tokens/"
-        u += juntos
-        dj = pega(u)
-        if dj:
-            pares = dj.get(KP, [])
-            for p in pares:
-                it = extrai(p)
-                if it:
-                    todas.append(it)
+    u += "geckoterminal.com/"
+    u += "api/v2/networks/"
+    u += "trending_pools"
+    dj = pega(u)
+    dados = dj.get("data", [])
+    todas = []
+    for item in dados[:20]:
+        it = extrai(item)
+        if it:
+            todas.append(it)
     vistos = {}
     for m in todas:
         chave = m["tok"]
-        chave += m["chain"]
         if chave not in vistos:
             vistos[chave] = m
     lista = list(vistos.values())
@@ -151,21 +147,21 @@ def busca():
     lista = lista[:5]
     print("Achou", len(lista))
     return lista
-def preco_pool(chain, pair):
+def preco_pool(chain, pool):
     u = "https://api."
-    u += "dexscreener.com/"
-    u += "latest/dex/pairs/"
-    u += chain + "/" + pair
+    u += "geckoterminal.com/"
+    u += "api/v2/networks/"
+    u += chain + "/pools/"
+    u += pool
     dj = pega(u)
-    if not dj:
-        return None
-    pares = dj.get(KP, [])
-    if not pares:
-        return None
-    primeiro = pares[0]
-    preco = primeiro.get(
-        "priceUsd")
+    dados = dj.get("data", {})
+    at = dados.get(
+        "attributes", {})
+    preco = at.get(
+        "base_token_price_usd")
     preco = num(preco)
+    if preco <= 0:
+        return None
     return preco
 def verifica():
     global capital
@@ -226,7 +222,7 @@ def main():
     t += "📊 Vol 50k Liq 20k\n"
     t += "🔥 Alta 24h +20% "
     t += "ou 5min +5%\n"
-    t += "🔥 So trending 20\n"
+    t += "🔥 Trending Gecko\n"
     t += "📊 Max: 3 moedas\n"
     t += "⏰ Checando 90s"
     enviar(t)
