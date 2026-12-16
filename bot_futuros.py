@@ -20,6 +20,7 @@ if not CHAT:
 capital = 100.0
 pos = {}
 pausa = {}
+pausa_tempo = {}
 cache_seg = {}
 REDES = {}
 REDES["ethereum"] = "1"
@@ -346,6 +347,10 @@ def verifica():
             t += str(round(capital, 2))
             enviar(t)
             pausa[chave] = time.time()
+            if lucro > 0:
+                pausa_tempo[chave] = 1800
+            else:
+                pausa_tempo[chave] = 7200
             del pos[chave]
 def main():
     global capital
@@ -361,7 +366,7 @@ def main():
     t += "🛡️ Contrato checado\n"
     t += "🛑 Stop -5% subindo\n"
     t += "🔝 Trailing 10 do topo\n"
-    t += "⏸ Pausa 2h recompra\n"
+    t += "⏸ Lucro 30min Stop 2h\n"
     t += "📊 Max: 3 moedas\n"
     t += "⏰ Preco 30s Busca 5min"
     enviar(t)
@@ -386,7 +391,9 @@ def main():
                                 foi = pausa[chave]
                                 dif = time.time()
                                 dif -= foi
-                                if dif < 7200:
+                                limite = pausa_tempo.get(
+                                    chave, 7200)
+                                if dif < limite:
                                     continue
                             if len(pos) >= 3:
                                 break
