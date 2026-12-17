@@ -1,6 +1,5 @@
-import json, time, threading, requests
+import time, threading, requests
 from collections import deque
-import websocket
 
 # ================= CONFIGURACAO =================
 CAPITAL_INICIAL = 100.0
@@ -12,7 +11,7 @@ ARRANQUE_MIN = 1.2
 STOP_PCT = -1.0
 ALVO_PARCIAL_PCT = 1.5
 TRAILING_PCT = 1.0
-VOLUME_MIN_24H = 5_000_000
+VOLUME_MIN_24H = 500_000
 COOLDOWN_SEG = 300
 
 LONG_24H_MIN, LONG_24H_MAX = -3.0, 25.0
@@ -55,18 +54,6 @@ def placar():
     print(f"   {cor} PnL acumulado: ${stats['pnl_total']:+.2f} "
           f"({stats['pnl_total']/CAPITAL_INICIAL*100:+.2f}%) | "
           f"Profit Factor: {pf:.2f} | capital: ${capital_total():.2f}\n")
-
-def atualizar_24h():
-    while True:
-        try:
-            r = requests.get("https://fapi.binance.com/fapi/v1/ticker/24hr", timeout=10).json()
-            for t in r:
-                if t["symbol"].endswith("USDT"):
-                    dados24h[t["symbol"]] = (float(t["priceChangePercent"]),
-                                              float(t["quoteVolume"]))
-        except Exception as e:
-            print(f"😵 [{hora()}] erro ao atualizar 24h: {e}")
-        time.sleep(60)
 
 def filtro_tendencia(lado, var24h):
     if lado == "LONG":
@@ -173,23 +160,6 @@ def tentar_entrar(simbolo, preco):
     print(f"{tendencia} Tendência 24h: {var24h:+.2f}% a favor ✅")
     print(f"💰 Margem: ${MARGEM:.0f} | Alavancagem: {ALAVANCAGEM}x | livre: ${capital_livre:.2f}\n")
 
-def on_message(ws, msg):
-    dados = json.loads(msg)
-    if not isinstance(dados, list):
-        return
-    with lock:
-        for t in dados:
-            simbolo = t["s"]
-            if not simbolo.endswith("USDT"):
-                continue
-            preco = float(t["c"])
-            hist = historico.setdefault(simbolo, deque())
-            hist.append((time.time(), preco))
-            while hist and time.time() - hist[0][0] > 65:
-                hist.popleft()
-            verificar_posicao(simbolo, preco)
-            tentar_entrar(simbolo, preco)
-
 def status():
     while True:
         time.sleep(60)
@@ -200,18 +170,41 @@ def status():
                   f"livre: ${capital_livre:.2f} | em campo ({len(posicoes)}/{MAX_POSICOES}): {abertas}")
             placar()
 
-threading.Thread(target=atualizar_24h, daemon=True).start()
 threading.Thread(target=status, daemon=True).start()
-print("🤖⚽ Robô em campo! Modo paper trading, sem ordem real.")
+print("🤖⚽ Robô em campo na BloFin! Modo paper trading, sem ordem real.")
 print(f"   Filtro 24h: 🐂 LONG {LONG_24H_MIN:+.0f}% a {LONG_24H_MAX:+.0f}% | "
       f"🐻 SHORT {SHORT_24H_MIN:+.0f}% a {SHORT_24H_MAX:+.0f}%")
 print("⏳ Aquecendo 1min pra montar o histórico de arranque...\n")
 
+primeira = True
 while True:
     try:
-        ws = websocket.WebSocketApp("wss://fstream.binance.com/ws/!miniTicker@arr",
-                                    on_message=on_message)
-        ws.run_forever(ping_interval=20, ping_timeout=10)
+        r = requests.get("https://openapi.blofin.com/api/v1/market/tickers",
+                         timeout=10).json()
+        with lock:
+            for t in r.get("data", []):
+                inst = t["instId"]  # ex: BTC-USDT
+                if not inst.endswith("-USDT"):
+                    continue
+                simbolo = inst.replace("-", "")
+                preco = float(t["last"])
+                abertura = float(t["open24h"])
+                if preco == 0 or abertura == 0:
+                    continue
+                var24h = (preco / abertura - 1) * 100
+                volume = float(t["volCurrency24h"]) * preco
+                dados24h[simbolo] = (var24h, volume)
+
+                hist = historico.setdefault(simbolo, deque())
+                hist.append((time.time(), preco))
+                while hist and time.time() - hist[0][0] > 65:
+                    hist.popleft()
+
+                verificar_posicao(simbolo, preco)
+                tentar_entrar(simbolo, preco)
+        if primeira:
+            print(f"✅ [{hora()}] BloFin conectada: {len(dados24h)} pares USDT\n")
+            primeira = False
     except Exception as e:
-        print(f"😵 [{hora()}] conexão caiu, reconectando: {e}")
-    time.sleep(5)
+        print(f"😵 [{hora()}] erro na BloFin: {e}")
+    time.sleep(2)
