@@ -1,4 +1,4 @@
-import time, threading, requests
+import os, time, threading, requests
 from collections import deque
 
 # ================= CONFIGURACAO =================
@@ -16,6 +16,9 @@ COOLDOWN_SEG = 300
 
 LONG_24H_MIN, LONG_24H_MAX = -3.0, 25.0
 SHORT_24H_MIN, SHORT_24H_MAX = -25.0, 3.0
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 # ================================================
 
 capital_livre = CAPITAL_INICIAL
@@ -38,22 +41,36 @@ def par(simbolo):
 def capital_total():
     return capital_livre + MARGEM * len(posicoes)
 
-def placar():
+def enviar_telegram(texto):
+    print(texto)
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        print("⚠️ Telegram sem token/chat id nas variáveis de ambiente!")
+        return
+    def _enviar():
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
+                json={"chat_id": TELEGRAM_CHAT_ID, "text": texto},
+                timeout=10)
+        except Exception as e:
+            print(f"😵 erro ao enviar pro Telegram: {e}")
+    threading.Thread(target=_enviar, daemon=True).start()
+
+def placar_texto():
     f = stats["fechados"]
     if f == 0:
-        print(f"⚽ PLACAR | 0x0, nenhum trade fechado | 🛡️ bloqueados: {stats['bloqueados']}\n")
-        return
+        return f"⚽ PLACAR | 0x0, nenhum trade fechado | 🛡️ bloqueados: {stats['bloqueados']}"
     win_rate = stats["wins"] / f * 100
     pf = (stats["lucro_bruto"] / abs(stats["prejuizo_bruto"])
           if stats["prejuizo_bruto"] != 0 else float("inf"))
     cor = "🟢" if stats["pnl_total"] >= 0 else "🔴"
-    print(f"⚽ PLACAR | {stats['wins']}W x {stats['losses']}L "
-          f"({win_rate:.1f}% de acerto) em {f} trades")
-    print(f"   🎯 alvos: {stats['alvos']} | 🛑 stops: {stats['stops']} | "
-          f"🛡️ bloqueados: {stats['bloqueados']}")
-    print(f"   {cor} PnL acumulado: ${stats['pnl_total']:+.2f} "
-          f"({stats['pnl_total']/CAPITAL_INICIAL*100:+.2f}%) | "
-          f"Profit Factor: {pf:.2f} | capital: ${capital_total():.2f}\n")
+    return (f"⚽ PLACAR | {stats['wins']}W x {stats['losses']}L "
+            f"({win_rate:.1f}% de acerto) em {f} trades\n"
+            f"🎯 alvos: {stats['alvos']} | 🛑 stops: {stats['stops']} | "
+            f"🛡️ bloqueados: {stats['bloqueados']}\n"
+            f"{cor} PnL acumulado: ${stats['pnl_total']:+.2f} "
+            f"({stats['pnl_total']/CAPITAL_INICIAL*100:+.2f}%) | "
+            f"Profit Factor: {pf:.2f} | capital: ${capital_total():.2f}")
 
 def filtro_tendencia(lado, var24h):
     if lado == "LONG":
@@ -83,10 +100,11 @@ def fechar(simbolo, preco, motivo):
     if motivo == "STOP":
         stats["stops"] += 1
 
-    print(f"🏁 FECHAMENTO [{hora()}] | {par(simbolo)} {p['lado']} {selo}")
-    print(f"   Saída: {var:+.2f}% | topo: {p['topo']:+.2f}% | motivo: {motivo}")
-    print(f"   PnL: ${pnl:+.2f} | capital: ${capital_total():.2f} | livre: ${capital_livre:.2f}")
-    placar()
+    enviar_telegram(
+        f"🏁 FECHAMENTO [{hora()}] | {par(simbolo)} {p['lado']} {selo}\n"
+        f"Saída: {var:+.2f}% | topo: {p['topo']:+.2f}% | motivo: {motivo}\n"
+        f"PnL: ${pnl:+.2f} | capital: ${capital_total():.2f} | livre: ${capital_livre:.2f}\n\n"
+        + placar_texto())
 
 def verificar_posicao(simbolo, preco):
     global capital_livre
@@ -104,9 +122,10 @@ def verificar_posicao(simbolo, preco):
         p["pnl_parcial"] = NOTIONAL * 0.5 * var / 100
         capital_livre += p["pnl_parcial"]
         stats["alvos"] += 1
-        print(f"🎯 ALVO BATIDO [{hora()}] | {par(simbolo)} {p['lado']}")
-        print(f"   50% fechado a {var:+.2f}% | +${p['pnl_parcial']:.2f} no bolso 💰")
-        print(f"   Resto segue no trailing de {TRAILING_PCT:.1f}% 🏄\n")
+        enviar_telegram(
+            f"🎯 ALVO BATIDO [{hora()}] | {par(simbolo)} {p['lado']}\n"
+            f"50% fechado a {var:+.2f}% | +${p['pnl_parcial']:.2f} no bolso 💰\n"
+            f"Resto segue no trailing de {TRAILING_PCT:.1f}% 🏄")
 
     if not p["parcial_feita"] and var <= STOP_PCT:
         fechar(simbolo, preco, "STOP")
@@ -132,9 +151,10 @@ def tentar_entrar(simbolo, preco):
 
     if not filtro_tendencia(lado, var24h):
         stats["bloqueados"] += 1
-        print(f"🛡️ SINAL BLOQUEADO [{hora()}] | {par(simbolo)} {lado}")
-        print(f"   Arranque 1m: {arranque:+.2f}% | mas 24h: {var24h:+.2f}% contra ❌")
-        print(f"   Filtro barrou, capital protegido. (bloqueados: {stats['bloqueados']})\n")
+        enviar_telegram(
+            f"🛡️ SINAL BLOQUEADO [{hora()}] | {par(simbolo)} {lado}\n"
+            f"Arranque 1m: {arranque:+.2f}% | mas 24h: {var24h:+.2f}% contra ❌\n"
+            f"Filtro barrou, capital protegido. (bloqueados: {stats['bloqueados']})")
         ultima_saida[simbolo] = time.time()
         return
 
@@ -151,14 +171,15 @@ def tentar_entrar(simbolo, preco):
         stop = preco * (1 - STOP_PCT / 100)
         alvo = preco * (1 - ALVO_PARCIAL_PCT / 100)
 
-    print(f"{cabecalho} [{hora()}] | {par(simbolo)}")
-    print("━━━━━━━━━━━━━━━━━━━━━━")
-    print(f"💵 Entrada:       {preco:.6g}")
-    print(f"🛑 Stop:          {stop:.6g}  ({STOP_PCT:+.1f}% | risco -${NOTIONAL*abs(STOP_PCT)/100:.2f})")
-    print(f"🎯 Alvo parcial:  {alvo:.6g}  ({ALVO_PARCIAL_PCT:+.1f}% | fecha 50%)")
-    print(f"⚡ Arranque 1m:   {arranque:+.2f}%")
-    print(f"{tendencia} Tendência 24h: {var24h:+.2f}% a favor ✅")
-    print(f"💰 Margem: ${MARGEM:.0f} | Alavancagem: {ALAVANCAGEM}x | livre: ${capital_livre:.2f}\n")
+    enviar_telegram(
+        f"{cabecalho} [{hora()}] | {par(simbolo)}\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"💵 Entrada:       {preco:.6g}\n"
+        f"🛑 Stop:          {stop:.6g}  ({STOP_PCT:+.1f}% | risco -${NOTIONAL*abs(STOP_PCT)/100:.2f})\n"
+        f"🎯 Alvo parcial:  {alvo:.6g}  ({ALVO_PARCIAL_PCT:+.1f}% | fecha 50%)\n"
+        f"⚡ Arranque 1m:   {arranque:+.2f}%\n"
+        f"{tendencia} Tendência 24h: {var24h:+.2f}% a favor ✅\n"
+        f"💰 Margem: ${MARGEM:.0f} | Alavancagem: {ALAVANCAGEM}x | livre: ${capital_livre:.2f}")
 
 def status():
     while True:
@@ -168,13 +189,14 @@ def status():
                       or "nenhuma, só observando 👀"
             print(f"📺 AO VIVO [{hora()}] | capital: ${capital_total():.2f} | "
                   f"livre: ${capital_livre:.2f} | em campo ({len(posicoes)}/{MAX_POSICOES}): {abertas}")
-            placar()
+            print(placar_texto() + "\n")
 
 threading.Thread(target=status, daemon=True).start()
-print("🤖⚽ Robô em campo na BloFin! Modo paper trading, sem ordem real.")
-print(f"   Filtro 24h: 🐂 LONG {LONG_24H_MIN:+.0f}% a {LONG_24H_MAX:+.0f}% | "
-      f"🐻 SHORT {SHORT_24H_MIN:+.0f}% a {SHORT_24H_MAX:+.0f}%")
-print("⏳ Aquecendo 1min pra montar o histórico de arranque...\n")
+enviar_telegram(
+    "🤖⚽ Robô em campo na BloFin! Modo paper trading, sem ordem real.\n"
+    f"Filtro 24h: 🐂 LONG {LONG_24H_MIN:+.0f}% a {LONG_24H_MAX:+.0f}% | "
+    f"🐻 SHORT {SHORT_24H_MIN:+.0f}% a {SHORT_24H_MAX:+.0f}%\n"
+    "⏳ Aquecendo 1min pra montar o histórico de arranque...")
 
 primeira = True
 while True:
@@ -183,7 +205,7 @@ while True:
                          timeout=10).json()
         with lock:
             for t in r.get("data", []):
-                inst = t["instId"]  # ex: BTC-USDT
+                inst = t["instId"]
                 if not inst.endswith("-USDT"):
                     continue
                 simbolo = inst.replace("-", "")
@@ -203,7 +225,7 @@ while True:
                 verificar_posicao(simbolo, preco)
                 tentar_entrar(simbolo, preco)
         if primeira:
-            print(f"✅ [{hora()}] BloFin conectada: {len(dados24h)} pares USDT\n")
+            enviar_telegram(f"✅ [{hora()}] BloFin conectada: {len(dados24h)} pares USDT")
             primeira = False
     except Exception as e:
         print(f"😵 [{hora()}] erro na BloFin: {e}")
