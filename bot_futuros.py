@@ -174,9 +174,6 @@ def confirma(inst, preco):
     vol_atual = velas[-1]["v"] + velas[-2]["v"]
     vol_medio = sum(v["v"] for v in lateral) / len(lateral) * 2
     volx = vol_atual / vol_medio if vol_medio else 0
-    if volx < 2.0:
-        print(inst, "BLOQUEADO sem volume vol", round(volx, 1))
-        return None
     pontos = 0
     if faixa <= 6.0:
         pontos += 1
@@ -186,7 +183,8 @@ def confirma(inst, preco):
         return 4 * dp / media * 100 if media else 99
     if largura(fech[-17:-1]) < largura(fech[-49:-17]):
         pontos += 1
-    pontos += 1
+    if volx >= 2.0:
+        pontos += 1
     ma21 = sma(fech, 21)
     if ma21 and preco > ma21:
         pontos += 1
@@ -346,7 +344,7 @@ def procura(mapa):
             abre_posicao(inst, preco, baleia)
             continue
         antigos = [p for t, p in hist[inst] if agora - t >= 840]
-        if antigos and preco / antigos[0] - 1 >= 0.012:
+        if antigos and preco / antigos[0] - 1 >= 0.008:
             despertados.append(inst)
     print("despertados", len(despertados), "posicoes", len(pos))
     for inst in despertados:
@@ -376,7 +374,8 @@ def main():
     t += "📦 Maximo 6 posicoes, reserva $10\n"
     t += "🔺 So LONG, cacando pump grande\n"
     t += "🐋 Baleia: volume 4x entra no meio da vela\n"
-    t += "🧱 Rompimento lateral 4h, 4 de 6 pontos, volume 2x obrigatorio\n"
+    t += "🧱 Rompimento lateral 4h, 4 de 6 pontos\n"
+    t += "⚡ Gatilho: +0.8% em 14min\n"
     t += "🎯 Parcial +5% vende 30%\n"
     t += "🛑 Stop -3%, trail fundo 15min sem teto\n"
     t += "🔇 Bloqueio silencioso\n"
