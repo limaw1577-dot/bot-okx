@@ -118,7 +118,7 @@ def candles(inst, bar, limite):
     r = requests.get("https://openapi.blofin.com/api/v1/market/candles", params={"instId": inst, "bar": bar, "limit": str(limite)}, timeout=20, headers={"User-Agent": "Mozilla"})
     if r.status_code != 200:
         return []
-    return [{"o": num(d[1]), "h": num(d[2]), "l": num(d[3]), "c": num(d[4]), "v": num(d[5])} for d in reversed(r.json().get("data", []))]
+    return [{"ts": num(d[0]), "o": num(d[1]), "h": num(d[2]), "l": num(d[3]), "c": num(d[4]), "v": num(d[5])} for d in reversed(r.json().get("data", []))]
 def sma(valores, n):
     return sum(valores[-n:]) / n if len(valores) >= n else None
 def rsi(fech, n=14):
@@ -169,11 +169,14 @@ def confirma(inst, preco):
         lado = "SHORT"
     else:
         return None
-    vol_atual = velas[-1]["v"] + velas[-2]["v"]
-    vol_medio = sum(v["v"] for v in lateral) / len(lateral) * 2
+    decorrido = (time.time() * 1000 - velas[-1]["ts"]) / 900000
+    decorrido = min(max(decorrido, 0.25), 1.0)
+    vol_medio = sum(v["v"] for v in lateral) / len(lateral)
+    vol_projetado = velas[-1]["v"] / decorrido
+    vol_atual = max(vol_projetado, velas[-2]["v"])
     volx = vol_atual / vol_medio if vol_medio else 0
-    if volx < VOL_MIN:
-        print(inst, lado, "SEM VOLUME", round(volx, 1))
+    if volx < VOL_MIN or velas[-1]["v"] < vol_medio * 0.5:
+        print(inst, lado, "SEM VOLUME", round(volx, 1), "real", round(velas[-1]["v"] / vol_medio, 2) if vol_medio else 0)
         return None
     pontos = 2
     def largura(vals):
@@ -387,7 +390,7 @@ def main():
     t += "💰 Capital teste: $100.00\n💵 Margem: $15.00 x 10x\n📦 Maximo 6 posicoes, reserva $10\n"
     t += "📈 LONG e 📉 SHORT, rompimento dos dois lados\n"
     t += "🐋 Baleia: volume 4x, RSI long <80, short >20\n"
-    t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x\n"
+    t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x projetado\n"
     t += "⚡ Gatilho: 0.8% em 14min pra qualquer lado\n"
     t += "🔒 Trava no zero nos +3%\n"
     t += "🎯 Parcial +5% a favor fecha 30%\n🛑 Stop 3%, trail apertado 3 velas 15min sem teto\n"
