@@ -225,7 +225,7 @@ def abre_posicao(inst, preco, info):
     else:
         stop = min(info["topo"] * 1.003, preco * (1 + STOP_PCT / 100))
         parcial_preco = preco * 0.95
-    pos[inst] = {"lado": lado, "entrada": preco, "stop": stop, "parcial": False, "lucro_parcial": 0.0, "abriu": time.time(), "topo": preco}
+    pos[inst] = {"lado": lado, "entrada": preco, "stop": stop, "parcial": False, "travou": False, "lucro_parcial": 0.0, "abriu": time.time(), "topo": preco}
     capital -= MARGEM
     icone = "📈" if lado == "LONG" else "📉"
     t = "🌊 BLOFIN TENDENCIA " + lado + " - " + inst + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
@@ -234,7 +234,8 @@ def abre_posicao(inst, preco, info):
     t += "🎯 Parcial 5% a favor: $" + fmt(parcial_preco) + " fecha 30%\n"
     pct_stop = (stop / preco - 1) * 100 if lado == "LONG" else (1 - stop / preco) * 100
     t += "🛑 Stop " + sinal(pct_stop) + "%: $" + fmt(stop) + "\n"
-    t += "📈 Trail: ultimo " + ("fundo" if lado == "LONG" else "topo") + " 15min, sem teto\n"
+    t += "🔒 Trava no zero nos +3%\n"
+    t += "📈 Trail apertado: ultimo " + ("fundo" if lado == "LONG" else "topo") + " 3 velas 15min, sem teto\n"
     if info.get("baleia"):
         t += "🐋 BALEIA: volume " + str(round(info["volx"], 1)) + "x RSI " + str(round(info["rsi"])) + "\n⚡ Entrou no meio da vela\n"
     else:
@@ -296,12 +297,12 @@ def atualiza_trail(inst, preco):
     if not p["parcial"]:
         return
     if p["lado"] == "LONG":
-        novo = min(v["l"] for v in velas[-7:-1]) * 0.997
+        novo = min(v["l"] for v in velas[-4:-1]) * 0.997
         if p["stop"] < novo < preco:
             p["stop"] = novo
             print("TRAIL", inst, "stop ->", fmt(novo))
     else:
-        novo = max(v["h"] for v in velas[-7:-1]) * 1.003
+        novo = max(v["h"] for v in velas[-4:-1]) * 1.003
         if preco < novo < p["stop"]:
             p["stop"] = novo
             print("TRAIL", inst, "stop ->", fmt(novo))
@@ -314,6 +315,10 @@ def verifica(mapa):
         p = pos[inst]
         p["topo"] = max(p["topo"], preco) if p["lado"] == "LONG" else min(p["topo"], preco)
         pct = pct_favor(p, preco)
+        if not p.get("travou") and pct >= 3.0:
+            p["travou"] = True
+            p["stop"] = max(p["stop"], p["entrada"]) if p["lado"] == "LONG" else min(p["stop"], p["entrada"])
+            print("TRAVOU NO ZERO", inst)
         if not p["parcial"] and pct >= 5.0:
             p["parcial"] = True
             stats["alvos"] += 1
@@ -368,7 +373,8 @@ def main():
     t += "🐋 Baleia: volume 4x, RSI long <80, short >20\n"
     t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x\n"
     t += "⚡ Gatilho: 0.8% em 14min pra qualquer lado\n"
-    t += "🎯 Parcial +5% a favor fecha 30%\n🛑 Stop 3%, trail 15min sem teto\n"
+    t += "🔒 Trava no zero nos +3%\n"
+    t += "🎯 Parcial +5% a favor fecha 30%\n🛑 Stop 3%, trail apertado 3 velas 15min sem teto\n"
     t += "🔇 Bloqueio silencioso\n⏰ Checa a cada 30s\n⏳ Aquecimento baleia 10min\n" + contador()
     enviar(t)
     while True:
