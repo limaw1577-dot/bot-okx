@@ -128,3 +128,260 @@ def adx(velas, n=14):
         pdm.append(up if up > dn and up > 0 else 0.0)
         mdm.append(dn if dn > up and dn > 0 else 0.0)
     def suaviza(x):
+        s = sum(x[:n])
+        for v in x[n:]:
+            s = s - s / n + v
+        return s
+    tr, p, m = suaviza(trs), suaviza(pdm), suaviza(mdm)
+    if tr == 0 or (p + m) == 0:
+        return 0.0
+    pdi, mdi = 100 * p / tr, 100 * m / tr
+    return 100 * abs(pdi - mdi) / (pdi + mdi)
+def confirma(inst, preco):
+    velas = candles(inst, "15m", 120)
+    if len(velas) < 60:
+        return None
+    fech = [v["c"] for v in velas]
+    lateral = velas[-17:-1]
+    topo = max(v["h"] for v in lateral)
+    fundo = min(v["l"] for v in lateral)
+    faixa = (topo - fundo) / fundo * 100
+    if faixa > FAIXA_MAX:
+        return None
+    if preco > topo and preco <= topo * 1.03:
+        lado = "LONG"
+    elif preco < fundo and preco >= fundo * 0.97:
+        lado = "SHORT"
+    else:
+        return None
+    vol_atual = velas[-1]["v"] + velas[-2]["v"]
+    vol_medio = sum(v["v"] for v in lateral) / len(lateral) * 2
+    volx = vol_atual / vol_medio if vol_medio else 0
+    if volx < VOL_MIN:
+        print(inst, lado, "SEM VOLUME", round(volx, 1))
+        return None
+    pontos = 2
+    def largura(vals):
+        media = sum(vals) / len(vals)
+        dp = (sum((x - media) ** 2 for x in vals) / len(vals)) ** 0.5
+        return 4 * dp / media * 100 if media else 99
+    if largura(fech[-17:-1]) < largura(fech[-49:-17]):
+        pontos += 1
+    ma21 = sma(fech, 21)
+    if ma21 and ((lado == "LONG" and preco > ma21) or (lado == "SHORT" and preco < ma21)):
+        pontos += 1
+    r = rsi(fech)
+    if (lado == "LONG" and 52 <= r <= 80) or (lado == "SHORT" and 20 <= r <= 48):
+        pontos += 1
+    a = adx(velas)
+    if a >= 15:
+        pontos += 1
+    print(inst, lado, "pontos", pontos, "/6 faixa", round(faixa, 1), "vol", round(volx, 1), "rsi", round(r), "adx", round(a))
+    if pontos < 4:
+        return None
+    return {"lado": lado, "faixa": faixa, "fundo": fundo, "topo": topo, "volx": volx, "rsi": r, "adx": a, "baleia": False}
+def detecta_baleia(inst, preco, vol24, v24, agora):
+    h = hist_vol[inst]
+    h.append((agora, vol24, preco))
+    if len(h) < 20:
+        return None
+    velhos = [(t, v, p) for t, v, p in h if agora - t >= 55]
+    if not velhos:
+        return None
+    t1, v1, p1 = velhos[-1]
+    vol_1min = max(vol24 - v1, 0)
+    t0, v0, p0 = h[0]
+    media_min = max(vol24 - v0, 0) / max((agora - t0) / 60, 1)
+    if media_min <= 0:
+        return None
+    explosao = vol_1min / media_min
+    moveu = (preco / p1 - 1) * 100
+    if explosao < 4.0 or vol_1min < 30000 or abs(moveu) < 0.8:
+        return None
+    if moveu > 0 and v24 >= 30:
+        return None
+    if moveu < 0 and v24 <= -30:
+        return None
+    try:
+        velas = candles(inst, "15m", 40)
+        r = rsi([v["c"] for v in velas]) if len(velas) >= 15 else 50.0
+    except Exception:
+        return None
+    if moveu > 0 and r >= 80:
+        print("BALEIA BLOQUEADA RSI", inst, round(r))
+        return None
+    if moveu < 0 and r <= 20:
+        print("BALEIA BLOQUEADA RSI", inst, round(r))
+        return None
+    lado = "LONG" if moveu > 0 else "SHORT"
+    print("BALEIA", lado, inst, round(explosao, 1), "x RSI", round(r), sinal(moveu), "%/min")
+    return {"lado": lado, "faixa": 0, "fundo": preco * 0.97, "topo": preco * 1.03, "volx": explosao, "rsi": r, "adx": 0, "baleia": True}
+def abre_posicao(inst, preco, info):
+    global capital
+    lado = info["lado"]
+    if lado == "LONG":
+        stop = max(info["fundo"] * 0.997, preco * (1 - STOP_PCT / 100))
+        parcial_preco = preco * 1.05
+    else:
+        stop = min(info["topo"] * 1.003, preco * (1 + STOP_PCT / 100))
+        parcial_preco = preco * 0.95
+    pos[inst] = {"lado": lado, "entrada": preco, "stop": stop, "parcial": False, "lucro_parcial": 0.0, "abriu": time.time(), "topo": preco}
+    capital -= MARGEM
+    icone = "📈" if lado == "LONG" else "📉"
+    t = "🌊 BLOFIN TENDENCIA " + lado + " - " + inst + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
+    t += icone + " " + lado + " " + str(LEV) + "x Margem $15 Posicao $150\n"
+    t += "💰 Entrada: $" + fmt(preco) + "\n"
+    t += "🎯 Parcial 5% a favor: $" + fmt(parcial_preco) + " fecha 30%\n"
+    pct_stop = (stop / preco - 1) * 100 if lado == "LONG" else (1 - stop / preco) * 100
+    t += "🛑 Stop " + sinal(pct_stop) + "%: $" + fmt(stop) + "\n"
+    t += "📈 Trail: ultimo " + ("fundo" if lado == "LONG" else "topo") + " 15min, sem teto\n"
+    if info.get("baleia"):
+        t += "🐋 BALEIA: volume " + str(round(info["volx"], 1)) + "x RSI " + str(round(info["rsi"])) + "\n⚡ Entrou no meio da vela\n"
+    else:
+        t += "🧱 Lateral 4h: faixa " + str(round(info["faixa"], 1)) + "%\n"
+        t += "🔥 Volume: " + str(round(info["volx"], 1)) + "x a media\n"
+        t += "📊 ADX: " + str(round(info["adx"])) + " RSI: " + str(round(info["rsi"])) + "\n"
+    t += contador()
+    enviar(t)
+def pct_favor(p, preco):
+    bruto = (preco / p["entrada"] - 1) * 100
+    return bruto if p["lado"] == "LONG" else -bruto
+def fecha(inst, preco):
+    global capital
+    p = pos.pop(inst)
+    resto = 1 - PARCIAL_FRAC if p["parcial"] else 1.0
+    pct = pct_favor(p, preco)
+    lucro = MARGEM * resto * LEV * pct / 100 - MARGEM * resto * LEV * 0.001
+    capital += MARGEM * resto + lucro
+    total = lucro + p["lucro_parcial"]
+    stats["fechados"] += 1
+    stats["pnl"] += total
+    lado_stats[p["lado"]]["pnl"] += total
+    if total > 0:
+        stats["wins"] += 1
+        lado_stats[p["lado"]]["w"] += 1
+        stats["lucro_bruto"] += total
+        tit = "🔒 BLOFIN LUCRO - "
+        pausa[inst] = time.time() - 5400
+    else:
+        stats["losses"] += 1
+        lado_stats[p["lado"]]["l"] += 1
+        stats["prejuizo_bruto"] += total
+        stats["stops"] += 1
+        tit = "🛑 BLOFIN STOP - "
+        pausa[inst] = time.time()
+    mins = int((time.time() - p["abriu"]) / 60)
+    tempo = str(mins // 60) + "h" + str(mins % 60).zfill(2) + "min" if mins >= 60 else str(mins) + "min"
+    t = tit + inst + "\n━━━━━━━━━━━━━━\n"
+    t += ("📈 " if p["lado"] == "LONG" else "📉 ") + p["lado"] + " " + str(LEV) + "x\n"
+    t += "💰 Entrada: $" + fmt(p["entrada"]) + "\n💰 Saida: $" + fmt(preco) + "\n"
+    t += "🔝 Topo a favor: " + sinal(pct_favor(p, p["topo"])) + "%\n"
+    t += "📊 Saida a favor: " + sinal(pct) + "%\n⏱️ Ficou " + tempo + " na posicao\n"
+    if p["parcial"]:
+        t += "🎯 Parcial: $" + str(round(p["lucro_parcial"], 2)) + "\n"
+    t += "💵 Lucro total: $" + str(round(total, 2)) + "\n━━━━━━━━━━━━━━\n" + placar() + "\n" + contador()
+    enviar(t)
+def atualiza_trail(inst, preco):
+    agora = time.time()
+    if agora - ultimo_candle.get(inst, 0) < 300:
+        return
+    ultimo_candle[inst] = agora
+    try:
+        velas = candles(inst, "15m", 40)
+    except Exception:
+        return
+    if len(velas) < 10 or inst not in pos:
+        return
+    p = pos[inst]
+    if not p["parcial"]:
+        return
+    if p["lado"] == "LONG":
+        novo = min(v["l"] for v in velas[-7:-1]) * 0.997
+        if p["stop"] < novo < preco:
+            p["stop"] = novo
+            print("TRAIL", inst, "stop ->", fmt(novo))
+    else:
+        novo = max(v["h"] for v in velas[-7:-1]) * 1.003
+        if preco < novo < p["stop"]:
+            p["stop"] = novo
+            print("TRAIL", inst, "stop ->", fmt(novo))
+def verifica(mapa):
+    global capital
+    for inst in list(pos.keys()):
+        if inst not in mapa:
+            continue
+        preco = mapa[inst][0]
+        p = pos[inst]
+        p["topo"] = max(p["topo"], preco) if p["lado"] == "LONG" else min(p["topo"], preco)
+        pct = pct_favor(p, preco)
+        if not p["parcial"] and pct >= 5.0:
+            p["parcial"] = True
+            stats["alvos"] += 1
+            lucro = MARGEM * PARCIAL_FRAC * LEV * pct / 100 - MARGEM * PARCIAL_FRAC * LEV * 0.001
+            p["lucro_parcial"] = lucro
+            capital += MARGEM * PARCIAL_FRAC + lucro
+            p["stop"] = max(p["stop"], p["entrada"]) if p["lado"] == "LONG" else min(p["stop"], p["entrada"])
+            t = "🎯 BLOFIN PARCIAL - " + inst + "\n━━━━━━━━━━━━━━\n"
+            t += "✅ Fechou 30% do " + p["lado"] + " no +5%\n"
+            t += "💰 Entrada: $" + fmt(p["entrada"]) + "\n💰 Agora: $" + fmt(preco) + "\n"
+            t += "💵 Embolsou: $" + str(round(lucro, 2)) + "\n🔒 Stop do resto: ENTRADA\n📈 Resto surfando sem teto\n" + contador()
+            enviar(t)
+        atualiza_trail(inst, preco)
+        print("CHECK", inst, p["lado"], round(pct, 2))
+        if (p["lado"] == "LONG" and preco <= p["stop"]) or (p["lado"] == "SHORT" and preco >= p["stop"]):
+            fecha(inst, preco)
+def procura(mapa):
+    agora = time.time()
+    despertados = []
+    for inst in mapa:
+        preco, v24, vol24 = mapa[inst]
+        hist[inst].append((agora, preco))
+        baleia = detecta_baleia(inst, preco, vol24, v24, agora)
+        em_pausa = inst in pausa and agora - pausa[inst] < 7200
+        if baleia and inst not in pos and len(pos) < MAX_POS and capital >= MARGEM and not em_pausa:
+            abre_posicao(inst, preco, baleia)
+            continue
+        antigos = [p for t, p in hist[inst] if agora - t >= 840]
+        if antigos and abs(preco / antigos[0] - 1) >= 0.008:
+            despertados.append(inst)
+    print("despertados", len(despertados), "posicoes", len(pos))
+    for inst in despertados:
+        if len(pos) >= MAX_POS or capital < MARGEM:
+            break
+        if inst in pos or (inst in pausa and agora - pausa[inst] < 7200):
+            continue
+        try:
+            info = confirma(inst, mapa[inst][0])
+        except Exception as e:
+            print("erro confirma", inst, e)
+            continue
+        if info:
+            abre_posicao(inst, mapa[inst][0], info)
+        else:
+            pausa[inst] = agora - 6900
+            stats["bloqueados"] += 1
+            print("BLOQUEADO", inst)
+def main():
+    t = "🌊 BLOFIN TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
+    t += "💰 Capital teste: $100.00\n💵 Margem: $15.00 x 10x\n📦 Maximo 6 posicoes, reserva $10\n"
+    t += "📈 LONG e 📉 SHORT, rompimento dos dois lados\n"
+    t += "🐋 Baleia: volume 4x, RSI long <80, short >20\n"
+    t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x\n"
+    t += "⚡ Gatilho: 0.8% em 14min pra qualquer lado\n"
+    t += "🎯 Parcial +5% a favor fecha 30%\n🛑 Stop 3%, trail 15min sem teto\n"
+    t += "🔇 Bloqueio silencioso\n⏰ Checa a cada 30s\n⏳ Aquecimento baleia 10min\n" + contador()
+    enviar(t)
+    while True:
+        try:
+            mapa = tickers()
+            if mapa:
+                verifica(mapa)
+                procura(mapa)
+            time.sleep(30)
+        except Exception as e:
+            print("Erro", e)
+            time.sleep(30)
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 10000))
+    threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
+    main()
