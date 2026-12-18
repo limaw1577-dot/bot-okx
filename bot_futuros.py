@@ -2,6 +2,9 @@ import requests
 import time
 import os
 import threading
+import builtins
+import functools
+print = functools.partial(builtins.print, flush=True)
 from collections import deque, defaultdict
 from flask import Flask
 app = Flask(__name__)
@@ -27,15 +30,27 @@ lado_stats = {"LONG": {"w": 0, "l": 0, "pnl": 0.0}, "SHORT": {"w": 0, "l": 0, "p
 @app.route("/")
 def home():
     return "BLOFIN TENDENCIA LIGADO"
+def keepalive():
+    url = os.getenv("RENDER_EXTERNAL_URL")
+    print("KEEPALIVE URL", url)
+    while True:
+        time.sleep(300)
+        if url:
+            try:
+                r = requests.get(url, timeout=20)
+                print("KEEPALIVE", r.status_code)
+            except Exception as e:
+                print("KEEPALIVE ERRO", e)
 def enviar(msg):
     print(msg)
     if not TOKEN or not CHAT:
-        print("SEM TOKEN OU CHAT")
+        print("SEM TOKEN OU CHAT", bool(TOKEN), bool(CHAT))
         return
     try:
-        requests.post("https://api.telegram.org/bot" + TOKEN + "/sendMessage", json={"chat_id": CHAT, "text": msg}, timeout=15)
+        r = requests.post("https://api.telegram.org/bot" + TOKEN + "/sendMessage", json={"chat_id": CHAT, "text": msg}, timeout=15)
+        print("TELEGRAM", r.status_code)
     except Exception as e:
-        print(e)
+        print("TELEGRAM ERRO", e)
 def fmt(p):
     if p >= 1:
         return str(round(p, 4))
@@ -367,6 +382,7 @@ def procura(mapa):
             stats["bloqueados"] += 1
             print("BLOQUEADO", inst)
 def main():
+    print("MAIN COMECOU token", bool(TOKEN), "chat", bool(CHAT))
     t = "🌊 BLOFIN TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
     t += "💰 Capital teste: $100.00\n💵 Margem: $15.00 x 10x\n📦 Maximo 6 posicoes, reserva $10\n"
     t += "📈 LONG e 📉 SHORT, rompimento dos dois lados\n"
@@ -390,4 +406,5 @@ def main():
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
     threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
+    threading.Thread(target=keepalive, daemon=True).start()
     main()
