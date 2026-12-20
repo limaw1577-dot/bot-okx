@@ -178,6 +178,13 @@ def confirma(inst, preco):
     if volx < VOL_MIN or velas[-1]["v"] < vol_medio * 0.5:
         print(inst, lado, "SEM VOLUME", round(volx, 1), "real", round(velas[-1]["v"] / vol_medio, 2) if vol_medio else 0)
         return None
+    r = rsi(fech)
+    if lado == "LONG" and r >= 70:
+        print(inst, "BLOQUEADO RSI ESTOURADO", round(r))
+        return None
+    if lado == "SHORT" and r <= 30:
+        print(inst, "BLOQUEADO RSI ESTOURADO", round(r))
+        return None
     pontos = 2
     def largura(vals):
         media = sum(vals) / len(vals)
@@ -188,7 +195,6 @@ def confirma(inst, preco):
     ma21 = sma(fech, 21)
     if ma21 and ((lado == "LONG" and preco > ma21) or (lado == "SHORT" and preco < ma21)):
         pontos += 1
-    r = rsi(fech)
     if (lado == "LONG" and 52 <= r <= 80) or (lado == "SHORT" and 20 <= r <= 48):
         pontos += 1
     a = adx(velas)
@@ -225,10 +231,10 @@ def detecta_baleia(inst, preco, vol24, v24, agora):
         r = rsi([v["c"] for v in velas]) if len(velas) >= 15 else 50.0
     except Exception:
         return None
-    if moveu > 0 and r >= 80:
+    if moveu > 0 and r >= 70:
         print("BALEIA BLOQUEADA RSI", inst, round(r))
         return None
-    if moveu < 0 and r <= 20:
+    if moveu < 0 and r <= 30:
         print("BALEIA BLOQUEADA RSI", inst, round(r))
         return None
     lado = "LONG" if moveu > 0 else "SHORT"
@@ -389,7 +395,8 @@ def main():
     t = "🌊 BLOFIN TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
     t += "💰 Capital teste: $" + str(round(CAPITAL_INICIAL, 2)) + "\n💵 Margem: $" + str(round(MARGEM, 2)) + " x " + str(LEV) + "x\n📦 Maximo " + str(MAX_POS) + " posicoes, reserva $" + str(round(RESERVA, 2)) + "\n"
     t += "📈 LONG e 📉 SHORT, rompimento dos dois lados\n"
-    t += "🐋 Baleia: volume 4x, RSI long <80, short >20\n"
+    t += "🐋 Baleia: volume 4x, RSI long <70, short >30\n"
+    t += "📊 RSI estourado bloqueia: long >=70, short <=30\n"
     t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x projetado\n"
     t += "⚡ Gatilho: 0.8% em 14min pra qualquer lado\n"
     t += "🔒 Trava no zero nos +3%\n"
