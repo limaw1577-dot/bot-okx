@@ -8,11 +8,11 @@ print = functools.partial(builtins.print, flush=True)
 from collections import deque, defaultdict
 from flask import Flask
 app = Flask(__name__)
-CAPITAL_INICIAL = 100.0
-MARGEM = 15.0
+CAPITAL_INICIAL = 50.0
+MARGEM = 5.0
 LEV = 10
 MAX_POS = 6
-RESERVA = 10.0
+RESERVA = 20.0
 STOP_PCT = 3.0
 PARCIAL_FRAC = 0.30
 VOL_MIN = 1.5
@@ -239,17 +239,17 @@ def abre_posicao(inst, preco, info):
     lado = info["lado"]
     if lado == "LONG":
         stop = max(info["fundo"] * 0.997, preco * (1 - STOP_PCT / 100))
-        parcial_preco = preco * 1.05
+        parcial_preco = preco * 1.03
     else:
         stop = min(info["topo"] * 1.003, preco * (1 + STOP_PCT / 100))
-        parcial_preco = preco * 0.95
+        parcial_preco = preco * 0.97
     pos[inst] = {"lado": lado, "entrada": preco, "stop": stop, "parcial": False, "travou": False, "lucro_parcial": 0.0, "abriu": time.time(), "topo": preco}
     capital -= MARGEM
     icone = "📈" if lado == "LONG" else "📉"
     t = "🌊 BLOFIN TENDENCIA " + lado + " - " + inst + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
-    t += icone + " " + lado + " " + str(LEV) + "x Margem $15 Posicao $150\n"
+    t += icone + " " + lado + " " + str(LEV) + "x Margem $" + str(round(MARGEM, 2)) + " Posicao $" + str(round(MARGEM * LEV, 2)) + "\n"
     t += "💰 Entrada: $" + fmt(preco) + "\n"
-    t += "🎯 Parcial 5% a favor: $" + fmt(parcial_preco) + " fecha 30%\n"
+    t += "🎯 Parcial 3% a favor: $" + fmt(parcial_preco) + " fecha 30%\n"
     pct_stop = (stop / preco - 1) * 100 if lado == "LONG" else (1 - stop / preco) * 100
     t += "🛑 Stop " + sinal(pct_stop) + "%: $" + fmt(stop) + "\n"
     t += "🔒 Trava no zero nos +3%\n"
@@ -312,7 +312,7 @@ def atualiza_trail(inst, preco):
     if len(velas) < 10 or inst not in pos:
         return
     p = pos[inst]
-    if not p["parcial"]:
+    if not p["travou"]:
         return
     if p["lado"] == "LONG":
         novo = min(v["l"] for v in velas[-4:-1]) * 0.997
@@ -337,7 +337,7 @@ def verifica(mapa):
             p["travou"] = True
             p["stop"] = max(p["stop"], p["entrada"]) if p["lado"] == "LONG" else min(p["stop"], p["entrada"])
             print("TRAVOU NO ZERO", inst)
-        if not p["parcial"] and pct >= 5.0:
+        if not p["parcial"] and pct >= 3.0:
             p["parcial"] = True
             stats["alvos"] += 1
             lucro = MARGEM * PARCIAL_FRAC * LEV * pct / 100 - MARGEM * PARCIAL_FRAC * LEV * 0.001
@@ -345,7 +345,7 @@ def verifica(mapa):
             capital += MARGEM * PARCIAL_FRAC + lucro
             p["stop"] = max(p["stop"], p["entrada"]) if p["lado"] == "LONG" else min(p["stop"], p["entrada"])
             t = "🎯 BLOFIN PARCIAL - " + inst + "\n━━━━━━━━━━━━━━\n"
-            t += "✅ Fechou 30% do " + p["lado"] + " no +5%\n"
+            t += "✅ Fechou 30% do " + p["lado"] + " no +3%\n"
             t += "💰 Entrada: $" + fmt(p["entrada"]) + "\n💰 Agora: $" + fmt(preco) + "\n"
             t += "💵 Embolsou: $" + str(round(lucro, 2)) + "\n🔒 Stop do resto: ENTRADA\n📈 Resto surfando sem teto\n" + contador()
             enviar(t)
@@ -387,13 +387,13 @@ def procura(mapa):
 def main():
     print("MAIN COMECOU token", bool(TOKEN), "chat", bool(CHAT))
     t = "🌊 BLOFIN TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
-    t += "💰 Capital teste: $100.00\n💵 Margem: $15.00 x 10x\n📦 Maximo 6 posicoes, reserva $10\n"
+    t += "💰 Capital teste: $" + str(round(CAPITAL_INICIAL, 2)) + "\n💵 Margem: $" + str(round(MARGEM, 2)) + " x " + str(LEV) + "x\n📦 Maximo " + str(MAX_POS) + " posicoes, reserva $" + str(round(RESERVA, 2)) + "\n"
     t += "📈 LONG e 📉 SHORT, rompimento dos dois lados\n"
     t += "🐋 Baleia: volume 4x, RSI long <80, short >20\n"
     t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x projetado\n"
     t += "⚡ Gatilho: 0.8% em 14min pra qualquer lado\n"
     t += "🔒 Trava no zero nos +3%\n"
-    t += "🎯 Parcial +5% a favor fecha 30%\n🛑 Stop 3%, trail apertado 3 velas 15min sem teto\n"
+    t += "🎯 Parcial +3% a favor fecha 30%\n🛑 Stop 3%, trail apertado 3 velas 15min sem teto\n"
     t += "🔇 Bloqueio silencioso\n⏰ Checa a cada 30s\n⏳ Aquecimento baleia 10min\n" + contador()
     enviar(t)
     while True:
