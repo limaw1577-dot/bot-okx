@@ -5,18 +5,16 @@ import threading
 import builtins
 import functools
 print = functools.partial(builtins.print, flush=True)
-from collections import deque, defaultdict
 from flask import Flask
 app = Flask(__name__)
 
 CAPITAL_INICIAL = 30.0
 MARGEM = 5.0
-LEV = 10
+LEV = 25
 MAX_POS = 6
 VOL_MIN_24H = 500000
 VOLX_EXPLOSAO = 1.8
-PARCIAIS = [(6.0, 0.25), (12.0, 0.25)]
-TRAIL_PCT = 4.0
+ALVO = 3.0          # bateu +3%, fecha tudo
 
 TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 CHAT = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
@@ -30,7 +28,7 @@ rodizio = 0
 
 @app.route("/")
 def home():
-    return "BLOFIN MONSTRO LIGADO"
+    return "BLOFIN 3 PORCENTO LIGADO"
 
 def keepalive():
     url = os.getenv("RENDER_EXTERNAL_URL")
@@ -148,7 +146,6 @@ def fareja(inst, preco, v24):
     a = atr(fechadas)
     if a <= 0:
         return None
-    # PUMP: rompeu com volume, entra. Sem trava nenhuma.
     if volx >= VOLX_EXPLOSAO:
         if ultima["c"] > topo_caixa and ultima["c"] > ultima["o"]:
             return {"lado": "LONG", "volx": volx, "var4h": var4h, "v24": v24,
@@ -164,18 +161,17 @@ def fareja(inst, preco, v24):
 def abre_posicao(inst, preco, info):
     global capital
     lado = info["lado"]
-    dist_stop = min(max(1.5 * info["atr"], preco * 0.01), preco * 0.035)
+    dist_stop = min(max(1.5 * info["atr"], preco * 0.01), preco * 0.025)
     stop = preco - dist_stop if lado == "LONG" else preco + dist_stop
     pos[inst] = {"lado": lado, "entrada": preco, "stop": stop, "topo": preco,
-                 "restante": 1.0, "lucro_parcial": 0.0, "parciais_feitas": 0,
                  "abriu": time.time()}
     capital -= MARGEM
     pct_stop = dist_stop / preco * 100
-    t = "👹 MONSTRO " + lado + " - " + inst + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
+    t = "👹 PUMP " + lado + " - " + inst + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
     t += ("📈 " if lado == "LONG" else "📉 ") + lado + " " + str(LEV) + "x Margem $" + str(MARGEM) + "\n"
     t += "💰 Entrada: $" + fmt(preco) + "\n"
+    t += "🎯 Alvo +3%: $" + fmt(preco * 1.03 if lado == "LONG" else preco * 0.97) + " fecha tudo\n"
     t += "🛑 Stop " + sinal(-pct_stop) + "%: $" + fmt(stop) + "\n"
-    t += "🎯 Parciais: 25% no +6%, 25% no +12%, resto corre trail " + str(TRAIL_PCT) + "%\n"
     t += "🔥 Rompeu caixa de " + str(round(info["caixa"], 1)) + "% com volume " + str(round(info["volx"], 1)) + "x\n"
     t += "📊 4h: " + sinal(info["var4h"]) + "% | 24h: " + sinal(info["v24"]) + "%\n"
     t += contador()
@@ -189,23 +185,22 @@ def fecha(inst, preco):
     global capital
     p = pos.pop(inst)
     pct = pct_favor(p, preco)
-    lucro = MARGEM * p["restante"] * LEV * pct / 100 - MARGEM * p["restante"] * LEV * 0.001
-    capital += MARGEM * p["restante"] + lucro
-    total = lucro + p["lucro_parcial"]
+    lucro = MARGEM * LEV * pct / 100 - MARGEM * LEV * 0.001
+    capital += MARGEM + lucro
     stats["fechados"] += 1
-    stats["pnl"] += total
-    lado_stats[p["lado"]]["pnl"] += total
-    if total > 0:
+    stats["pnl"] += lucro
+    lado_stats[p["lado"]]["pnl"] += lucro
+    if lucro > 0:
         stats["wins"] += 1
         lado_stats[p["lado"]]["w"] += 1
-        stats["lucro_bruto"] += total
-        tit = "👹 MONSTRO LUCRO - "
+        stats["lucro_bruto"] += lucro
+        tit = "✅ BATEU 3% - "
         pausa[inst] = time.time() - 3600
     else:
         stats["losses"] += 1
         lado_stats[p["lado"]]["l"] += 1
-        stats["prejuizo_bruto"] += total
-        tit = "🛑 MONSTRO STOP - "
+        stats["prejuizo_bruto"] += lucro
+        tit = "🛑 STOP - "
         pausa[inst] = time.time()
     mins = int((time.time() - p["abriu"]) / 60)
     tempo = str(mins // 60) + "h" + str(mins % 60).zfill(2) + "min" if mins >= 60 else str(mins) + "min"
@@ -214,13 +209,10 @@ def fecha(inst, preco):
     t += "💰 Entrada: $" + fmt(p["entrada"]) + "\n💰 Saida: $" + fmt(preco) + "\n"
     t += "🔝 Topo a favor: " + sinal(pct_favor(p, p["topo"])) + "%\n"
     t += "📊 Saida a favor: " + sinal(pct) + "%\n⏱️ Ficou " + tempo + "\n"
-    if p["lucro_parcial"]:
-        t += "🎯 Parciais: $" + str(round(p["lucro_parcial"], 2)) + "\n"
-    t += "💵 Lucro total: $" + str(round(total, 2)) + "\n━━━━━━━━━━━━━━\n" + placar() + "\n" + contador()
+    t += "💵 Lucro: $" + str(round(lucro, 2)) + "\n━━━━━━━━━━━━━━\n" + placar() + "\n" + contador()
     enviar(t)
 
 def verifica(mapa):
-    global capital
     for inst in list(pos.keys()):
         if inst not in mapa:
             continue
@@ -228,23 +220,10 @@ def verifica(mapa):
         p = pos[inst]
         p["topo"] = max(p["topo"], preco) if p["lado"] == "LONG" else min(p["topo"], preco)
         pct = pct_favor(p, preco)
-        while p["parciais_feitas"] < len(PARCIAIS) and pct >= PARCIAIS[p["parciais_feitas"]][0]:
-            alvo, frac = PARCIAIS[p["parciais_feitas"]]
-            p["parciais_feitas"] += 1
-            p["restante"] -= frac
-            lucro = MARGEM * frac * LEV * pct / 100 - MARGEM * frac * LEV * 0.001
-            p["lucro_parcial"] += lucro
-            capital += MARGEM * frac + lucro
-            enviar("🎯 PARCIAL " + inst + "\n✅ Fechou " + str(int(frac * 100)) + "% no +" +
-                   str(alvo) + "%\n💵 Embolsou: $" + str(round(lucro, 2)) +
-                   "\n👹 Resto correndo com trail\n" + contador())
-        if p["parciais_feitas"] >= 1:
-            if p["lado"] == "LONG":
-                p["stop"] = max(p["stop"], p["topo"] * (1 - TRAIL_PCT / 100))
-            else:
-                p["stop"] = min(p["stop"], p["topo"] * (1 + TRAIL_PCT / 100))
         print("CHECK", inst, p["lado"], round(pct, 2), "stop", fmt(p["stop"]))
-        if (p["lado"] == "LONG" and preco <= p["stop"]) or (p["lado"] == "SHORT" and preco >= p["stop"]):
+        if pct >= ALVO:
+            fecha(inst, preco)
+        elif (p["lado"] == "LONG" and preco <= p["stop"]) or (p["lado"] == "SHORT" and preco >= p["stop"]):
             fecha(inst, preco)
 
 def procura(mapa):
@@ -273,11 +252,10 @@ def procura(mapa):
             abre_posicao(inst, preco, info)
 
 def main():
-    enviar("👹 BLOFIN MONSTRO PUMP LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
+    enviar("👹 BLOFIN PUMP 3% LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
            "🚀 Rompeu com volume 1.8x: entra no pump, long ou short\n"
-           "🔓 Sem trava de 4h, sem trava de 24h, sem caixa apertada\n"
-           "🛑 Stop 1.5 ATR | 🎯 25% no +6%, 25% no +12%\n"
-           "👹 Resto corre, trail 4% do topo, sem teto\n"
+           "🎯 Bateu +3%: FECHA TUDO, embolsa e parte pra proxima\n"
+           "🛑 Stop 1.5 ATR, teto 2.5%\n"
            "💰 Capital teste: $" + str(CAPITAL_INICIAL) + " Margem $" + str(MARGEM) +
            " x " + str(LEV) + "x Max " + str(MAX_POS) + " posicoes\n" + contador())
     ultimo_scan = 0
