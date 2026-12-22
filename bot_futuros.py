@@ -14,10 +14,9 @@ MARGEM = 5.0
 LEV = 10
 MAX_POS = 6
 VOL_MIN_24H = 500000
-VOLX_EXPLOSAO = 1.8      # volume do rompimento vs media
-VAR4H_MAX = 18.0         # ja andou isso em 4h = atrasado, ignora
-PARCIAIS = [(6.0, 0.25), (12.0, 0.25)]  # +6% fecha 25%, +12% fecha 25%
-TRAIL_PCT = 4.0          # depois da 1a parcial, stop a 4% do topo
+VOLX_EXPLOSAO = 1.8
+PARCIAIS = [(6.0, 0.25), (12.0, 0.25)]
+TRAIL_PCT = 4.0
 
 TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 CHAT = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
@@ -131,13 +130,12 @@ def atr(velas, n=14):
     return sum(trs[-n:]) / n
 
 def fareja(inst, preco, v24):
-    """Retorna dict se explodiu, 'FAREJANDO' se so cheiro, None se nada."""
     velas = candles(inst, "15m", 70)
     if len(velas) < 55:
         return None
     fechadas = velas[:-1]
     ultima = fechadas[-1]
-    caixa = fechadas[-13:-1]          # 12 velas de compressao antes da ultima
+    caixa = fechadas[-13:-1]
     topo_caixa = max(v["h"] for v in caixa)
     fundo_caixa = min(v["l"] for v in caixa)
     largura = (topo_caixa - fundo_caixa) / preco * 100
@@ -150,15 +148,14 @@ def fareja(inst, preco, v24):
     a = atr(fechadas)
     if a <= 0:
         return None
-    # EXPLOSAO: rompeu a caixa com volume
-    if abs(var4h) < VAR4H_MAX and volx >= VOLX_EXPLOSAO:
+    # PUMP: rompeu com volume, entra. Sem trava nenhuma.
+    if volx >= VOLX_EXPLOSAO:
         if ultima["c"] > topo_caixa and ultima["c"] > ultima["o"]:
             return {"lado": "LONG", "volx": volx, "var4h": var4h, "v24": v24,
                     "atr": a, "caixa": largura}
         if ultima["c"] < fundo_caixa and ultima["c"] < ultima["o"]:
             return {"lado": "SHORT", "volx": volx, "var4h": var4h, "v24": v24,
                     "atr": a, "caixa": largura}
-    # FAREJANDO: mola encolhida e volume acordando, preco ainda na caixa
     if comprimiu and volx >= 1.5 and fundo_caixa <= preco <= topo_caixa:
         return "FAREJANDO"
     print(inst, "quieta caixa", round(largura, 1), "vol", round(volx, 1), "4h", round(var4h, 1))
@@ -231,7 +228,6 @@ def verifica(mapa):
         p = pos[inst]
         p["topo"] = max(p["topo"], preco) if p["lado"] == "LONG" else min(p["topo"], preco)
         pct = pct_favor(p, preco)
-        # parciais em escada
         while p["parciais_feitas"] < len(PARCIAIS) and pct >= PARCIAIS[p["parciais_feitas"]][0]:
             alvo, frac = PARCIAIS[p["parciais_feitas"]]
             p["parciais_feitas"] += 1
@@ -242,7 +238,6 @@ def verifica(mapa):
             enviar("🎯 PARCIAL " + inst + "\n✅ Fechou " + str(int(frac * 100)) + "% no +" +
                    str(alvo) + "%\n💵 Embolsou: $" + str(round(lucro, 2)) +
                    "\n👹 Resto correndo com trail\n" + contador())
-        # trail depois da primeira parcial: stop a TRAIL_PCT do topo
         if p["parciais_feitas"] >= 1:
             if p["lado"] == "LONG":
                 p["stop"] = max(p["stop"], p["topo"] * (1 - TRAIL_PCT / 100))
@@ -256,9 +251,7 @@ def procura(mapa):
     global rodizio
     agora = time.time()
     livres = [i for i in mapa if i not in pos and agora - pausa.get(i, 0) >= 7200]
-    # metade: quem mais andou em 24h (explosao em curso)
     quentes = sorted(livres, key=lambda i: abs(mapa[i][1]), reverse=True)[:15]
-    # metade: rodizio por volume (farejar compressao antes de andar)
     por_volume = sorted(livres, key=lambda i: mapa[i][2], reverse=True)
     fatia = por_volume[rodizio:rodizio + 15]
     rodizio = 0 if rodizio + 15 >= min(len(por_volume), 120) else rodizio + 15
@@ -280,10 +273,9 @@ def procura(mapa):
             abre_posicao(inst, preco, info)
 
 def main():
-    enviar("👹 BLOFIN MONSTRO LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
-           "👃 Fareja compressao + volume acordando\n"
-           "🚀 Rompeu com volume 1.8x: entra, long ou short\n"
-           "🚫 Ja andou 18% em 4h: ignora, atrasado\n"
+    enviar("👹 BLOFIN MONSTRO PUMP LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
+           "🚀 Rompeu com volume 1.8x: entra no pump, long ou short\n"
+           "🔓 Sem trava de 4h, sem trava de 24h, sem caixa apertada\n"
            "🛑 Stop 1.5 ATR | 🎯 25% no +6%, 25% no +12%\n"
            "👹 Resto corre, trail 4% do topo, sem teto\n"
            "💰 Capital teste: $" + str(CAPITAL_INICIAL) + " Margem $" + str(MARGEM) +
