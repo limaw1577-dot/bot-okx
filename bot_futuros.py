@@ -12,7 +12,7 @@ app = Flask(__name__)
 CAPITAL_INICIAL = 30.0
 MARGEM = 5.0
 LEV = 10
-MAX_POS = 4
+MAX_POS = 6
 VOL_MIN_24H = 500000
 VOLX_EXPLOSAO = 1.8      # volume do rompimento vs media
 VAR4H_MAX = 18.0         # ja andou isso em 4h = atrasado, ignora
