@@ -8,22 +8,20 @@ print = functools.partial(builtins.print, flush=True)
 from collections import deque, defaultdict
 from flask import Flask
 app = Flask(__name__)
-CAPITAL_INICIAL = 50.0
+CAPITAL_INICIAL = 30.0
 MARGEM = 5.0
 LEV = 10
 MAX_POS = 6
-RESERVA = 20.0
-STOP_PCT = 3.0
-PARCIAL_FRAC = 0.30
-VOL_MIN = 1.5
-FAIXA_MAX = 4.0
+RESERVA = 0.0
+STOP_PCT = 2.5
+PARCIAL_FRAC = 0.25
+ADX_MIN = 25
 TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 CHAT = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 capital = CAPITAL_INICIAL - RESERVA
 pos = {}
 pausa = {}
 hist = defaultdict(lambda: deque(maxlen=40))
-hist_vol = defaultdict(lambda: deque(maxlen=40))
 ultimo_candle = {}
 stats = {"fechados": 0, "wins": 0, "losses": 0, "alvos": 0, "stops": 0, "bloqueados": 0, "pnl": 0.0, "lucro_bruto": 0.0, "prejuizo_bruto": 0.0}
 lado_stats = {"LONG": {"w": 0, "l": 0, "pnl": 0.0}, "SHORT": {"w": 0, "l": 0, "pnl": 0.0}}
@@ -69,8 +67,7 @@ def contador():
     t = "━━━━━━━━━━━━━━\n"
     t += "📦 Posicoes abertas: " + str(abertas) + "/" + str(MAX_POS) + "\n"
     t += "🟢 Vagas livres: " + str(MAX_POS - abertas) + "\n"
-    t += "💰 Capital livre: $" + str(round(capital, 2)) + "\n"
-    t += "🏦 Reserva: $" + str(round(RESERVA, 2))
+    t += "💰 Capital livre: $" + str(round(capital, 2))
     return t
 def placar():
     s = stats
@@ -152,94 +149,60 @@ def adx(velas, n=14):
         return 0.0
     pdi, mdi = 100 * p / tr, 100 * m / tr
     return 100 * abs(pdi - mdi) / (pdi + mdi)
-def confirma(inst, preco):
-    velas = candles(inst, "15m", 120)
-    if len(velas) < 60:
-        return None
-    fech = [v["c"] for v in velas]
-    lateral = velas[-17:-1]
-    topo = max(v["h"] for v in lateral)
-    fundo = min(v["l"] for v in lateral)
-    faixa = (topo - fundo) / fundo * 100
-    if faixa > FAIXA_MAX:
-        return None
-    if preco > topo and preco <= topo * 1.03:
-        lado = "LONG"
-    elif preco < fundo and preco >= fundo * 0.97:
-        lado = "SHORT"
-    else:
-        return None
-    decorrido = (time.time() * 1000 - velas[-1]["ts"]) / 900000
-    decorrido = min(max(decorrido, 0.25), 1.0)
-    vol_medio = sum(v["v"] for v in lateral) / len(lateral)
-    vol_projetado = velas[-1]["v"] / decorrido
-    vol_atual = max(vol_projetado, velas[-2]["v"])
-    volx = vol_atual / vol_medio if vol_medio else 0
-    if volx < VOL_MIN or velas[-1]["v"] < vol_medio * 0.5:
-        print(inst, lado, "SEM VOLUME", round(volx, 1), "real", round(velas[-1]["v"] / vol_medio, 2) if vol_medio else 0)
-        return None
-    r = rsi(fech)
-    if lado == "LONG" and r >= 70:
-        print(inst, "BLOQUEADO RSI ESTOURADO", round(r))
-        return None
-    if lado == "SHORT" and r <= 30:
-        print(inst, "BLOQUEADO RSI ESTOURADO", round(r))
-        return None
-    pontos = 2
-    def largura(vals):
-        media = sum(vals) / len(vals)
-        dp = (sum((x - media) ** 2 for x in vals) / len(vals)) ** 0.5
-        return 4 * dp / media * 100 if media else 99
-    if largura(fech[-17:-1]) < largura(fech[-49:-17]):
-        pontos += 1
-    ma21 = sma(fech, 21)
-    if ma21 and ((lado == "LONG" and preco > ma21) or (lado == "SHORT" and preco < ma21)):
-        pontos += 1
-    if (lado == "LONG" and 52 <= r <= 80) or (lado == "SHORT" and 20 <= r <= 48):
-        pontos += 1
-    a = adx(velas)
-    if a >= 15:
-        pontos += 1
-    print(inst, lado, "pontos", pontos, "/6 faixa", round(faixa, 1), "vol", round(volx, 1), "rsi", round(r), "adx", round(a))
-    if pontos < 4:
-        return None
-    return {"lado": lado, "faixa": faixa, "fundo": fundo, "topo": topo, "volx": volx, "rsi": r, "adx": a, "baleia": False}
-def detecta_baleia(inst, preco, vol24, v24, agora):
-    h = hist_vol[inst]
-    h.append((agora, vol24, preco))
-    if len(h) < 20:
-        return None
-    velhos = [(t, v, p) for t, v, p in h if agora - t >= 55]
-    if not velhos:
-        return None
-    t1, v1, p1 = velhos[-1]
-    vol_1min = max(vol24 - v1, 0)
-    t0, v0, p0 = h[0]
-    media_min = max(vol24 - v0, 0) / max((agora - t0) / 60, 1)
-    if media_min <= 0:
-        return None
-    explosao = vol_1min / media_min
-    moveu = (preco / p1 - 1) * 100
-    if explosao < 4.0 or vol_1min < 30000 or abs(moveu) < 0.8:
-        return None
-    if moveu > 0 and v24 >= 30:
-        return None
-    if moveu < 0 and v24 <= -30:
-        return None
+def btc_4h():
     try:
-        velas = candles(inst, "15m", 40)
-        r = rsi([v["c"] for v in velas]) if len(velas) >= 15 else 50.0
-    except Exception:
+        velas = candles("BTC-USDT", "15m", 20)
+        if len(velas) >= 18:
+            return (velas[-2]["c"] / velas[-18]["c"] - 1) * 100
+    except Exception as e:
+        print("erro btc", e)
+    return 0.0
+def confirma(inst, preco, v24, b4h):
+    velas = candles(inst, "15m", 120)
+    velas1h = candles(inst, "1H", 80)
+    if len(velas) < 60 or len(velas1h) < 55:
         return None
-    if moveu > 0 and r >= 70:
-        print("BALEIA BLOQUEADA RSI", inst, round(r))
+    fech = [v["c"] for v in velas[:-1]]
+    fech1h = [v["c"] for v in velas1h[:-1]]
+    ma21 = sma(fech, 21)
+    ma21_1h = sma(fech1h, 21)
+    ma50_1h = sma(fech1h, 50)
+    if not ma21 or not ma21_1h or not ma50_1h:
         return None
-    if moveu < 0 and r <= 30:
-        print("BALEIA BLOQUEADA RSI", inst, round(r))
+    a = adx(velas[:-1])
+    a_ant = adx(velas[:-2])
+    if a < ADX_MIN or a <= a_ant:
+        print(inst, "SEM TENDENCIA adx", round(a, 1), "ant", round(a_ant, 1))
         return None
-    lado = "LONG" if moveu > 0 else "SHORT"
-    print("BALEIA", lado, inst, round(explosao, 1), "x RSI", round(r), sinal(moveu), "%/min")
-    return {"lado": lado, "faixa": 0, "fundo": preco * 0.97, "topo": preco * 1.03, "volx": explosao, "rsi": r, "adx": 0, "baleia": True}
+    var4h = (fech[-1] / fech[-17] - 1) * 100
+    forca = var4h - b4h
+    r = rsi(fech)
+    recentes = velas[-7:-1]
+    fundo = min(v["l"] for v in recentes)
+    topo = max(v["h"] for v in recentes)
+    vol_medio = sum(v["v"] for v in velas[-18:-2]) / 16
+    volx = velas[-2]["v"] / vol_medio if vol_medio else 0
+    if preco > ma21_1h > ma50_1h and 3 <= v24 <= 40 and forca >= 2:
+        lado = "LONG"
+        corrigiu = fundo <= ma21 * 1.005
+        retomou = velas[-2]["c"] > velas[-3]["h"] and ma21 < preco <= ma21 * 1.03
+        if r >= 75:
+            print(inst, "BLOQUEADO RSI", round(r))
+            return None
+    elif preco < ma21_1h < ma50_1h and -40 <= v24 <= -3 and forca <= -2:
+        lado = "SHORT"
+        corrigiu = topo >= ma21 * 0.995
+        retomou = velas[-2]["c"] < velas[-3]["l"] and ma21 * 0.97 <= preco < ma21
+        if r <= 25:
+            print(inst, "BLOQUEADO RSI", round(r))
+            return None
+    else:
+        print(inst, "FORA DO RADAR v24", round(v24, 1), "forca", round(forca, 1), "adx", round(a))
+        return None
+    print(inst, lado, "adx", round(a, 1), "forca", round(forca, 1), "corrigiu", corrigiu, "retomou", retomou, "vol", round(volx, 1), "rsi", round(r))
+    if not corrigiu or not retomou or volx < 1.2:
+        return None
+    return {"lado": lado, "fundo": fundo, "topo": topo, "volx": volx, "rsi": r, "adx": a, "forca": forca, "v24": v24}
 def abre_posicao(inst, preco, info):
     global capital
     lado = info["lado"]
@@ -255,17 +218,14 @@ def abre_posicao(inst, preco, info):
     t = "🌊 BLOFIN TENDENCIA " + lado + " - " + inst + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
     t += icone + " " + lado + " " + str(LEV) + "x Margem $" + str(round(MARGEM, 2)) + " Posicao $" + str(round(MARGEM * LEV, 2)) + "\n"
     t += "💰 Entrada: $" + fmt(preco) + "\n"
-    t += "🎯 Parcial 3% a favor: $" + fmt(parcial_preco) + " fecha 30%\n"
+    t += "🎯 Parcial 3% a favor: $" + fmt(parcial_preco) + " fecha 25%\n"
     pct_stop = (stop / preco - 1) * 100 if lado == "LONG" else (1 - stop / preco) * 100
     t += "🛑 Stop " + sinal(pct_stop) + "%: $" + fmt(stop) + "\n"
     t += "🔒 Trava no zero nos +3%\n"
-    t += "📈 Trail apertado: ultimo " + ("fundo" if lado == "LONG" else "topo") + " 3 velas 15min, sem teto\n"
-    if info.get("baleia"):
-        t += "🐋 BALEIA: volume " + str(round(info["volx"], 1)) + "x RSI " + str(round(info["rsi"])) + "\n⚡ Entrou no meio da vela\n"
-    else:
-        t += "🧱 Lateral 4h: faixa " + str(round(info["faixa"], 1)) + "%\n"
-        t += "🔥 Volume: " + str(round(info["volx"], 1)) + "x a media\n"
-        t += "📊 ADX: " + str(round(info["adx"])) + " RSI: " + str(round(info["rsi"])) + "\n"
+    t += "📈 Trail: MA21 15min, sem teto\n"
+    t += "📊 ADX: " + str(round(info["adx"])) + " subindo RSI: " + str(round(info["rsi"])) + "\n"
+    t += "💪 Forca vs BTC 4h: " + sinal(info["forca"]) + " pontos\n"
+    t += "📅 24h: " + sinal(info["v24"]) + "% Volume retomada: " + str(round(info["volx"], 1)) + "x\n"
     t += contador()
     enviar(t)
 def pct_favor(p, preco):
@@ -315,21 +275,24 @@ def atualiza_trail(inst, preco):
         velas = candles(inst, "15m", 40)
     except Exception:
         return
-    if len(velas) < 10 or inst not in pos:
+    if len(velas) < 25 or inst not in pos:
         return
     p = pos[inst]
     if not p["travou"]:
         return
+    ma21 = sma([v["c"] for v in velas[:-1]], 21)
+    if not ma21:
+        return
     if p["lado"] == "LONG":
-        novo = min(v["l"] for v in velas[-4:-1]) * 0.997
+        novo = ma21 * 0.997
         if p["stop"] < novo < preco:
             p["stop"] = novo
-            print("TRAIL", inst, "stop ->", fmt(novo))
+            print("TRAIL MA21", inst, "stop ->", fmt(novo))
     else:
-        novo = max(v["h"] for v in velas[-4:-1]) * 1.003
+        novo = ma21 * 1.003
         if preco < novo < p["stop"]:
             p["stop"] = novo
-            print("TRAIL", inst, "stop ->", fmt(novo))
+            print("TRAIL MA21", inst, "stop ->", fmt(novo))
 def verifica(mapa):
     global capital
     for inst in list(pos.keys()):
@@ -351,9 +314,9 @@ def verifica(mapa):
             capital += MARGEM * PARCIAL_FRAC + lucro
             p["stop"] = max(p["stop"], p["entrada"]) if p["lado"] == "LONG" else min(p["stop"], p["entrada"])
             t = "🎯 BLOFIN PARCIAL - " + inst + "\n━━━━━━━━━━━━━━\n"
-            t += "✅ Fechou 30% do " + p["lado"] + " no +3%\n"
+            t += "✅ Fechou 25% do " + p["lado"] + " no +3%\n"
             t += "💰 Entrada: $" + fmt(p["entrada"]) + "\n💰 Agora: $" + fmt(preco) + "\n"
-            t += "💵 Embolsou: $" + str(round(lucro, 2)) + "\n🔒 Stop do resto: ENTRADA\n📈 Resto surfando sem teto\n" + contador()
+            t += "💵 Embolsou: $" + str(round(lucro, 2)) + "\n🔒 Stop do resto: ENTRADA\n📈 75% surfando sem teto\n" + contador()
             enviar(t)
         atualiza_trail(inst, preco)
         print("CHECK", inst, p["lado"], round(pct, 2))
@@ -361,26 +324,25 @@ def verifica(mapa):
             fecha(inst, preco)
 def procura(mapa):
     agora = time.time()
-    despertados = []
+    candidatos = []
     for inst in mapa:
         preco, v24, vol24 = mapa[inst]
-        hist[inst].append((agora, preco))
-        baleia = detecta_baleia(inst, preco, vol24, v24, agora)
-        em_pausa = inst in pausa and agora - pausa[inst] < 7200
-        if baleia and inst not in pos and len(pos) < MAX_POS and capital >= MARGEM and not em_pausa:
-            abre_posicao(inst, preco, baleia)
-            continue
-        antigos = [p for t, p in hist[inst] if agora - t >= 840]
-        if antigos and abs(preco / antigos[0] - 1) >= 0.008:
-            despertados.append(inst)
-    print("despertados", len(despertados), "posicoes", len(pos))
-    for inst in despertados:
-        if len(pos) >= MAX_POS or capital < MARGEM:
-            break
         if inst in pos or (inst in pausa and agora - pausa[inst] < 7200):
             continue
+        if 3 <= v24 <= 40 or -40 <= v24 <= -3:
+            candidatos.append(inst)
+    candidatos.sort(key=lambda i: abs(mapa[i][1]), reverse=True)
+    candidatos = candidatos[:20]
+    print("candidatos tendencia", len(candidatos), "posicoes", len(pos))
+    if not candidatos or len(pos) >= MAX_POS or capital < MARGEM:
+        return
+    b4h = btc_4h()
+    print("BTC 4h", round(b4h, 2))
+    for inst in candidatos:
+        if len(pos) >= MAX_POS or capital < MARGEM:
+            break
         try:
-            info = confirma(inst, mapa[inst][0])
+            info = confirma(inst, mapa[inst][0], mapa[inst][1], b4h)
         except Exception as e:
             print("erro confirma", inst, e)
             continue
@@ -389,19 +351,18 @@ def procura(mapa):
         else:
             pausa[inst] = agora - 6900
             stats["bloqueados"] += 1
-            print("BLOQUEADO", inst)
 def main():
     print("MAIN COMECOU token", bool(TOKEN), "chat", bool(CHAT))
-    t = "🌊 BLOFIN TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
-    t += "💰 Capital teste: $" + str(round(CAPITAL_INICIAL, 2)) + "\n💵 Margem: $" + str(round(MARGEM, 2)) + " x " + str(LEV) + "x\n📦 Maximo " + str(MAX_POS) + " posicoes, reserva $" + str(round(RESERVA, 2)) + "\n"
-    t += "📈 LONG e 📉 SHORT, rompimento dos dois lados\n"
-    t += "🐋 Baleia: volume 4x, RSI long <70, short >30\n"
-    t += "📊 RSI estourado bloqueia: long >=70, short <=30\n"
-    t += "🧱 Lateral 4h faixa max 4%, volume min 1.5x projetado\n"
-    t += "⚡ Gatilho: 0.8% em 14min pra qualquer lado\n"
-    t += "🔒 Trava no zero nos +3%\n"
-    t += "🎯 Parcial +3% a favor fecha 30%\n🛑 Stop 3%, trail apertado 3 velas 15min sem teto\n"
-    t += "🔇 Bloqueio silencioso\n⏰ Checa a cada 30s\n⏳ Aquecimento baleia 10min\n" + contador()
+    t = "🌊 BLOFIN TENDENCIA NOVA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
+    t += "💰 Capital teste: $" + str(round(CAPITAL_INICIAL, 2)) + " seco, sem reserva\n💵 Margem: $" + str(round(MARGEM, 2)) + " x " + str(LEV) + "x\n📦 Maximo " + str(MAX_POS) + " posicoes\n"
+    t += "📈 LONG e 📉 SHORT, so tendencia formada\n"
+    t += "📊 1h: preco e MA21 do lado certo da MA50\n"
+    t += "🔥 ADX 15min >= 25 e subindo\n"
+    t += "💪 Forca vs BTC 4h: 2 pontos a favor\n"
+    t += "📅 24h entre 3% e 40% a favor\n"
+    t += "↩️ Espera corrigir na MA21 e retomar, volume 1.2x\n"
+    t += "🎯 Parcial +3% fecha 25%, trava no zero\n🛑 Stop max 2.5%, trail MA21 sem teto\n"
+    t += "🔇 Bloqueio silencioso, reavalia em 5min\n⏰ Checa a cada 30s\n" + contador()
     enviar(t)
     while True:
         try:
