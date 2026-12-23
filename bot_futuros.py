@@ -11,8 +11,9 @@ CHAT = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 capital = CAPITAL
 pos = {}
 vistos = set()
+pendentes = []
 stats = {"w": 0, "l": 0, "pnl": 0.0}
-H = {"User-Agent": "Mozilla"}
+H = {"User-Agent": "Mozilla", "Accept": "application/json"}
 espera = {}
 
 @app.route("/")
@@ -57,8 +58,8 @@ def get_json(url, fonte):
     try:
         r = requests.get(url, timeout=20, headers=H)
         if r.status_code == 429:
-            espera[fonte] = time.time() + 30
-            print("429 em", fonte, "pausa 30s so nela")
+            espera[fonte] = time.time() + 60
+            print("429 em", fonte, "pausa 60s so nela")
             return None
         if r.status_code != 200:
             print("status", r.status_code, fonte)
@@ -134,20 +135,6 @@ def analisa(g):
     g["score"] += (2 if g["vol5"] > ref * 0.1 else 1) + (1 if g["idade"] < 30 else 0)
     return True
 
-def tenta(g):
-    if g["endereco"] in vistos or g["endereco"] in pos: return
-    if not analisa(g):
-        if g["idade"] > 30:
-            vistos.add(g["endereco"])
-        return
-    if len(pos) >= MAX_POS or capital < MARGEM: return
-    seg = contrato(g["ca"], g["liq"])
-    vistos.add(g["endereco"])
-    if not seg["ok"]:
-        print("FURADA DESCARTADA", g["nome"], seg["txt"])
-        return
-    abre(g, seg)
-
 def abre(g, seg):
     global capital
     pos[g["endereco"]] = {"nome": g["nome"], "ca": g["ca"], "entrada": g["preco"],
@@ -215,39 +202,54 @@ def verifica():
             fecha(endereco, preco)
 
 def procura():
-    perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1", "dexbusca")
-    if not perfis: return
-    cas = []
-    for perfil in perfis:
-        if perfil.get("chainId") != "solana": continue
-        ca = perfil.get("tokenAddress", "")
-        if ca and ca not in cas:
-            cas.append(ca)
-    print("dex tokens", len(cas))
-    for i in range(0, len(cas), 30):
-        dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(cas[i:i+30]), "dexbusca")
-        if not dados: continue
-        melhores = {}
-        for par in dados.get("pairs") or []:
-            if par.get("chainId") != "solana": continue
-            ca = par.get("baseToken", {}).get("address", "")
-            liq = num((par.get("liquidity") or {}).get("usd"))
-            atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
-            if ca not in melhores or liq > atual:
-                melhores[ca] = par
-        for par in melhores.values():
-            criado = num(par.get("pairCreatedAt"))
-            idade = (time.time() * 1000 - criado) / 60000 if criado else 999
-            tx = par.get("txns", {}).get("m5", {})
-            tenta({"nome": par.get("baseToken", {}).get("symbol", "?") + "/SOL",
-                   "endereco": par.get("pairAddress", ""),
-                   "ca": par.get("baseToken", {}).get("address", ""),
-                   "preco": num(par.get("priceUsd")),
-                   "liq": num((par.get("liquidity") or {}).get("usd")),
-                   "fdv": num(par.get("fdv")) or num(par.get("marketCap")), "idade": idade,
-                   "vol5": num(par.get("volume", {}).get("m5")),
-                   "compras": num(tx.get("buys")), "vendas": num(tx.get("sells")),
-                   "var5": num(par.get("priceChange", {}).get("m5"))})
+    perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1", "dexperfil")
+    if perfis:
+        for perfil in perfis:
+            if perfil.get("chainId") != "solana": continue
+            ca = perfil.get("tokenAddress", "")
+            if ca and ca not in vistos and ca not in pendentes:
+                pendentes.append(ca)
+    if not pendentes:
+        print("sem token novo")
+        return
+    print("pendentes:", len(pendentes))
+    lote = pendentes[:30]
+    dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(lote), "dextoken")
+    if not dados:
+        print("segurando fila pra proxima rodada")
+        return
+    for ca in lote:
+        vistos.add(ca)
+        pendentes.remove(ca)
+    melhores = {}
+    for par in dados.get("pairs") or []:
+        if par.get("chainId") != "solana": continue
+        ca = par.get("baseToken", {}).get("address", "")
+        liq = num((par.get("liquidity") or {}).get("usd"))
+        atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
+        if ca not in melhores or liq > atual:
+            melhores[ca] = par
+    for par in melhores.values():
+        if par.get("pairAddress") in pos: continue
+        criado = num(par.get("pairCreatedAt"))
+        idade = (time.time() * 1000 - criado) / 60000 if criado else 999
+        tx = par.get("txns", {}).get("m5", {})
+        g = {"nome": par.get("baseToken", {}).get("symbol", "?") + "/SOL",
+             "endereco": par.get("pairAddress", ""),
+             "ca": par.get("baseToken", {}).get("address", ""),
+             "preco": num(par.get("priceUsd")),
+             "liq": num((par.get("liquidity") or {}).get("usd")),
+             "fdv": num(par.get("fdv")) or num(par.get("marketCap")), "idade": idade,
+             "vol5": num(par.get("volume", {}).get("m5")),
+             "compras": num(tx.get("buys")), "vendas": num(tx.get("sells")),
+             "var5": num(par.get("priceChange", {}).get("m5"))}
+        if not analisa(g): continue
+        if len(pos) >= MAX_POS or capital < MARGEM: continue
+        seg = contrato(g["ca"], g["liq"])
+        if not seg["ok"]:
+            print("FURADA DESCARTADA", g["nome"], seg["txt"])
+            continue
+        abre(g, seg)
 
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
@@ -260,7 +262,7 @@ def main():
     while True:
         try:
             verifica()
-            if time.time() - ultima >= 30:
+            if time.time() - ultima >= 60:
                 ultima = time.time()
                 procura()
         except Exception as e:
