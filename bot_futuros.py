@@ -15,6 +15,7 @@ pendentes = []
 stats = {"w": 0, "l": 0, "pnl": 0.0}
 H = {"User-Agent": "Mozilla", "Accept": "application/json"}
 espera = {}
+contador = 0
 
 @app.route("/")
 def home():
@@ -215,9 +216,13 @@ def coleta(url, fonte):
             pendentes.append(ca)
 
 def procura():
-    coleta("https://api.dexscreener.com/token-profiles/latest/v1", "dexperfil")
-    coleta("https://api.dexscreener.com/token-boosts/latest/v1", "dexboost")
-    coleta("https://api.dexscreener.com/token-boosts/top/v1", "dextop")
+    global contador
+    fontes = [("https://api.dexscreener.com/token-profiles/latest/v1", "dexperfil"),
+              ("https://api.dexscreener.com/token-boosts/latest/v1", "dexboost"),
+              ("https://api.dexscreener.com/token-boosts/top/v1", "dextop")]
+    url, fonte = fontes[contador % 3]
+    contador += 1
+    coleta(url, fonte)
     if not pendentes:
         print("sem token novo")
         return
@@ -263,7 +268,7 @@ def procura():
 
 def main():
     enviar("📈 CACADOR DE TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
-        "👀 Tokens Solana ate 60min: perfis novos + boost/alta\n" +
+        "👀 Tokens Solana ate 60min: perfis + boost/alta revezando\n" +
         "📊 Com 15min+ so entra com 1h positiva\n" +
         "💧 FDV $15k a $800k, Pump aceito\n" +
         "🛡️ Contrato completo: LP 80%, maior carteira ate 20%, criador\n" +
@@ -274,7 +279,7 @@ def main():
     while True:
         try:
             verifica()
-            if time.time() - ultima >= 60:
+            if time.time() - ultima >= 90:
                 ultima = time.time()
                 procura()
         except Exception as e:
