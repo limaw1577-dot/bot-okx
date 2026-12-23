@@ -4,7 +4,6 @@ import os
 import threading
 import builtins
 import functools
-from datetime import datetime, timezone
 print = functools.partial(builtins.print, flush=True)
 from flask import Flask
 app = Flask(__name__)
@@ -12,7 +11,7 @@ app = Flask(__name__)
 CAPITAL_INICIAL = 30.0
 MARGEM = 5.0
 MAX_POS = 6
-IDADE_MAX_MIN = 20
+IDADE_MAX_MIN = 30
 LIQ_MIN = 8000
 FDV_MIN = 20000
 FDV_MAX = 800000
@@ -74,38 +73,32 @@ def contador():
             "\n💰 Capital livre: $" + str(round(capital, 2)) +
             "\n⚽ " + str(stats["wins"]) + "W x " + str(stats["losses"]) + "L PnL $" + str(round(stats["pnl"], 2)))
 
-def pools_novos():
+def get_json(url):
     try:
-        r = requests.get("https://api.geckoterminal.com/api/v2/networks/solana/new_pools",
-                         params={"page": "1"}, timeout=20, headers=headers)
+        r = requests.get(url, timeout=20, headers=headers)
         if r.status_code != 200:
-            print("gecko status", r.status_code)
-            return []
-        return r.json().get("data", [])
+            print("dex status", r.status_code, url[:60])
+            return None
+        return r.json()
     except Exception as e:
-        print("erro pools", e)
-        return []
+        print("erro dex", e)
+        return None
 
-def analisa(pool):
-    a = pool.get("attributes", {})
-    nome = a.get("name", "?")
-    endereco = a.get("address", "")
-    rel = pool.get("relationships", {}).get("base_token", {}).get("data", {})
-    ca = rel.get("id", "").replace("solana_", "")
-    preco = num(a.get("base_token_price_usd"))
-    liq = num(a.get("reserve_in_usd"))
-    fdv = num(a.get("fdv_usd"))
-    criado = a.get("pool_created_at", "")
-    try:
-        idade = (datetime.now(timezone.utc) -
-                 datetime.fromisoformat(criado.replace("Z", "+00:00"))).total_seconds() / 60
-    except:
-        idade = 999
-    vol5 = num(a.get("volume_usd", {}).get("m5"))
-    tx = a.get("transactions", {}).get("m5", {})
+def analisa(par):
+    base = par.get("baseToken", {})
+    nome = base.get("symbol", "?") + "/SOL"
+    ca = base.get("address", "")
+    endereco = par.get("pairAddress", "")
+    preco = num(par.get("priceUsd"))
+    liq = num(par.get("liquidity", {}).get("usd"))
+    fdv = num(par.get("fdv"))
+    criado = num(par.get("pairCreatedAt"))
+    idade = (time.time() * 1000 - criado) / 60000 if criado else 999
+    vol5 = num(par.get("volume", {}).get("m5"))
+    tx = par.get("txns", {}).get("m5", {})
     compras = num(tx.get("buys"))
     vendas = num(tx.get("sells"))
-    var5 = num(a.get("price_change_percentage", {}).get("m5"))
+    var5 = num(par.get("priceChange", {}).get("m5"))
     print(nome, "idade", round(idade), "liq", round(liq), "fdv", round(fdv),
           "vol5", round(vol5), "buys", compras, "sells", vendas, "5m", round(var5, 1))
     if preco <= 0 or not endereco or not ca:
@@ -175,21 +168,14 @@ def verifica():
     if not pos:
         return
     enderecos = ",".join(pos.keys())
-    try:
-        r = requests.get("https://api.geckoterminal.com/api/v2/networks/solana/pools/multi/" + enderecos,
-                         timeout=20, headers=headers)
-        if r.status_code != 200:
-            return
-        dados = r.json().get("data", [])
-    except Exception as e:
-        print("erro verifica", e)
+    dados = get_json("https://api.dexscreener.com/latest/dex/pairs/solana/" + enderecos)
+    if not dados:
         return
-    for pool in dados:
-        a = pool.get("attributes", {})
-        endereco = a.get("address", "")
+    for par in dados.get("pairs") or []:
+        endereco = par.get("pairAddress", "")
         if endereco not in pos:
             continue
-        preco = num(a.get("base_token_price_usd"))
+        preco = num(par.get("priceUsd"))
         if preco <= 0:
             continue
         p = pos[endereco]
@@ -210,18 +196,44 @@ def verifica():
             fecha(endereco, preco)
 
 def procura():
-    for pool in pools_novos():
-        endereco = pool.get("attributes", {}).get("address", "")
-        if not endereco or endereco in vistos or endereco in pos:
+    perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1")
+    if not perfis:
+        return
+    novos = []
+    for perfil in perfis:
+        if perfil.get("chainId") != "solana":
             continue
-        vistos.add(endereco)
-        g = analisa(pool)
-        if g and len(pos) < MAX_POS and capital >= MARGEM:
-            abre(g)
+        ca = perfil.get("tokenAddress", "")
+        if ca and ca not in vistos:
+            vistos.add(ca)
+            novos.append(ca)
+    if not novos:
+        print("sem token novo")
+        return
+    print("tokens novos:", len(novos))
+    for i in range(0, len(novos), 30):
+        lote = ",".join(novos[i:i + 30])
+        dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + lote)
+        if not dados:
+            continue
+        melhores = {}
+        for par in dados.get("pairs") or []:
+            if par.get("chainId") != "solana":
+                continue
+            ca = par.get("baseToken", {}).get("address", "")
+            liq = num(par.get("liquidity", {}).get("usd"))
+            if ca not in melhores or liq > num(melhores[ca].get("liquidity", {}).get("usd")):
+                melhores[ca] = par
+        for par in melhores.values():
+            if par.get("pairAddress") in pos:
+                continue
+            g = analisa(par)
+            if g and len(pos) < MAX_POS and capital >= MARGEM:
+                abre(g)
 
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
-           "👀 Pools novos Solana, ate 20min de vida\n"
+           "👀 Tokens novos Solana via DexScreener\n"
            "💧 Liquidez min $8k | FDV $20k a $800k\n"
            "🔥 Compra maior que venda, volume acordando\n"
            "🚀 Sem teto: +30% trava, persegue topo 20% atras\n"
@@ -230,10 +242,10 @@ def main():
         try:
             verifica()
             procura()
-            time.sleep(30)
+            time.sleep(20)
         except Exception as e:
             print("Erro", e)
-            time.sleep(30)
+            time.sleep(20)
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
