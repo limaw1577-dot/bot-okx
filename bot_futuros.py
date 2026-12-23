@@ -54,12 +54,32 @@ def get_json(url):
     try:
         r = requests.get(url, timeout=20, headers=H)
         if r.status_code != 200:
-            print("dex status", r.status_code)
+            print("status", r.status_code, url[:50])
             return None
         return r.json()
     except Exception as e:
-        print("erro dex", e)
+        print("erro", e)
         return None
+
+def contrato(ca):
+    dados = get_json("https://api.rugcheck.xyz/v1/tokens/" + ca + "/report/summary")
+    if not dados:
+        return {"ok": True, "txt": "sem dados no RugCheck"}
+    riscos = dados.get("risks") or []
+    graves = [r.get("name", "") for r in riscos if r.get("level") == "danger"]
+    score = dados.get("score_normalised")
+    if score is None:
+        score = dados.get("score")
+    print("rugcheck", ca[:8], "score", score, "graves", graves)
+    if graves:
+        return {"ok": False, "txt": ", ".join(graves)}
+    avisos = [r.get("name", "") for r in riscos if r.get("level") == "warn"]
+    txt = "limpo"
+    if score is not None:
+        txt += ", risco " + str(score)
+    if avisos:
+        txt += " | atencao: " + ", ".join(avisos[:2])
+    return {"ok": True, "txt": txt}
 
 def analisa(par):
     base = par.get("baseToken", {})
@@ -76,13 +96,13 @@ def analisa(par):
     compras = num(tx.get("buys"))
     vendas = num(tx.get("sells"))
     var5 = num(par.get("priceChange", {}).get("m5"))
-    print(nome, round(idade), "min liq", round(liq), "fdv", round(fdv), "vol5", round(vol5), int(compras), "x", int(vendas))
+    print(nome, round(idade), "min liq", round(liq), "fdv", round(fdv), "vol5", round(vol5), int(compras), "x", int(vendas), "5m", round(var5))
     if preco <= 0 or not ca or not endereco: return None
     if idade > 60: return None
     if 0 < liq < 8000: return None
     if fdv < 15000 or fdv > 800000: return None
     if vol5 < 1000 or compras < 10 or compras <= vendas: return None
-    if var5 > 300: return None
+    if var5 > 80: return None
     ref = liq if liq > 0 else fdv
     score = (2 if ref > 30000 else 1) + (2 if compras > vendas * 1.5 else 1)
     score += (2 if vol5 > ref * 0.1 else 1) + (1 if idade < 30 else 0)
@@ -90,7 +110,7 @@ def analisa(par):
             "fdv": fdv, "idade": idade, "vol5": vol5, "compras": compras,
             "vendas": vendas, "var5": var5, "score": score}
 
-def abre(g):
+def abre(g, seg):
     global capital
     pos[g["endereco"]] = {"nome": g["nome"], "ca": g["ca"], "entrada": g["preco"],
         "topo": g["preco"], "stop": -25.0, "abriu": time.time(), "travou": False}
@@ -98,6 +118,7 @@ def abre(g):
     liq_txt = "$" + str(round(g["liq"])) if g["liq"] > 0 else "curva Pump"
     t = "💎 GEMA NO LANCAMENTO - " + g["nome"] + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
     t += "⭐ Score " + str(g["score"]) + "/7 | Idade " + str(round(g["idade"])) + "min\n"
+    t += "🛡️ Contrato: " + seg["txt"] + "\n"
     t += "💰 Entrada: $" + fmt(g["preco"]) + " Margem $" + str(MARGEM) + "\n"
     t += "💧 Liquidez: " + liq_txt + " | FDV: $" + str(round(g["fdv"])) + "\n"
     t += "🔥 Vol 5min: $" + str(round(g["vol5"])) + " | Compras " + str(int(g["compras"])) + " x Vendas " + str(int(g["vendas"])) + "\n"
@@ -183,13 +204,19 @@ def procura():
         for par in melhores.values():
             if par.get("pairAddress") in pos: continue
             g = analisa(par)
-            if g and len(pos) < MAX_POS and capital >= MARGEM:
-                abre(g)
+            if not g: continue
+            if len(pos) >= MAX_POS or capital < MARGEM: continue
+            seg = contrato(g["ca"])
+            if not seg["ok"]:
+                print("FURADA DESCARTADA", g["nome"], seg["txt"])
+                continue
+            abre(g, seg)
 
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
         "👀 Tokens novos Solana via DexScreener\n💧 FDV $15k a $800k, Pump aceito\n" +
-        "🔥 Compra maior que venda\n🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
+        "🛡️ Contrato checado no RugCheck\n🚫 Ja subiu +80% em 5min nao entra\n" +
+        "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
         "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
     while True:
         try:
