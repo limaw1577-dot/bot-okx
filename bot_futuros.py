@@ -1,5 +1,4 @@
 import requests, time, os, threading, builtins, functools
-from datetime import datetime, timezone
 print = functools.partial(builtins.print, flush=True)
 from flask import Flask
 app = Flask(__name__)
@@ -13,9 +12,8 @@ capital = CAPITAL
 pos = {}
 vistos = set()
 stats = {"w": 0, "l": 0, "pnl": 0.0}
-H = {"User-Agent": "Mozilla", "Accept": "application/json"}
-espera_ate = 0
-SOL = "So11111111111111111111111111111111111111112"
+H = {"User-Agent": "Mozilla"}
+espera = {}
 
 @app.route("/")
 def home():
@@ -53,24 +51,25 @@ def placar():
         "\n💰 Livre: $" + str(round(capital, 2)) +
         "\n⚽ " + str(stats["w"]) + "W x " + str(stats["l"]) + "L PnL $" + str(round(stats["pnl"], 2)))
 
-def get_json(url):
-    global espera_ate
+def get_json(url, fonte):
+    if time.time() < espera.get(fonte, 0):
+        return None
     try:
         r = requests.get(url, timeout=20, headers=H)
         if r.status_code == 429:
-            espera_ate = time.time() + 120
-            print("429, esperando 2min")
+            espera[fonte] = time.time() + 30
+            print("429 em", fonte, "pausa 30s so nela")
             return None
         if r.status_code != 200:
-            print("status", r.status_code, url[:60])
+            print("status", r.status_code, fonte)
             return None
         return r.json()
     except Exception as e:
-        print("erro", e)
+        print("erro", fonte, e)
         return None
 
 def contrato(ca, liq):
-    d = get_json("https://api.rugcheck.xyz/v1/tokens/" + ca + "/report")
+    d = get_json("https://api.rugcheck.xyz/v1/tokens/" + ca + "/report", "rugcheck")
     if not d:
         return {"ok": True, "txt": "sem dados no RugCheck"}
     if d.get("rugged"):
@@ -135,6 +134,20 @@ def analisa(g):
     g["score"] += (2 if g["vol5"] > ref * 0.1 else 1) + (1 if g["idade"] < 30 else 0)
     return True
 
+def tenta(g):
+    if g["endereco"] in vistos or g["endereco"] in pos: return
+    if not analisa(g):
+        if g["idade"] > 30:
+            vistos.add(g["endereco"])
+        return
+    if len(pos) >= MAX_POS or capital < MARGEM: return
+    seg = contrato(g["ca"], g["liq"])
+    vistos.add(g["endereco"])
+    if not seg["ok"]:
+        print("FURADA DESCARTADA", g["nome"], seg["txt"])
+        return
+    abre(g, seg)
+
 def abre(g, seg):
     global capital
     pos[g["endereco"]] = {"nome": g["nome"], "ca": g["ca"], "entrada": g["preco"],
@@ -178,7 +191,7 @@ def fecha(endereco, preco):
 
 def verifica():
     if not pos: return
-    dados = get_json("https://api.dexscreener.com/latest/dex/pairs/solana/" + ",".join(pos.keys()))
+    dados = get_json("https://api.dexscreener.com/latest/dex/pairs/solana/" + ",".join(pos.keys()), "dexpreco")
     if not dados: return
     for par in dados.get("pairs") or []:
         endereco = par.get("pairAddress", "")
@@ -202,58 +215,43 @@ def verifica():
             fecha(endereco, preco)
 
 def procura():
-    if time.time() < espera_ate:
-        print("aguardando 429")
-        return
-    for pagina in (1, 2, 3):
-        url = ("https://api.geckoterminal.com/api/v2/networks/solana/new_pools"
-               "?include=base_token,quote_token&page=" + str(pagina))
-        dados = get_json(url)
-        if not dados: return
-        simbolos = {}
-        for inc in dados.get("included") or []:
-            simbolos[inc.get("id", "")] = (inc.get("attributes") or {}).get("symbol", "?")
-        pools = dados.get("data") or []
-        print("pagina", pagina, "pools", len(pools))
-        for pool in pools:
-            a = pool.get("attributes") or {}
-            endereco = a.get("address", "")
-            if not endereco or endereco in vistos or endereco in pos: continue
-            rel = pool.get("relationships") or {}
-            base_id = ((rel.get("base_token") or {}).get("data") or {}).get("id", "")
-            quote_id = ((rel.get("quote_token") or {}).get("data") or {}).get("id", "")
-            ca = base_id.replace("solana_", "")
-            quote = quote_id.replace("solana_", "")
-            if not ca or ca == SOL: continue
-            if quote != SOL and simbolos.get(quote_id) not in ("SOL", "USDC", "USDT"): continue
-            try:
-                criado = datetime.strptime(a.get("pool_created_at", ""), "%Y-%m-%dT%H:%M:%SZ")
-                criado = criado.replace(tzinfo=timezone.utc).timestamp()
-                idade = (time.time() - criado) / 60
-            except:
-                idade = 999
-            tx = (a.get("transactions") or {}).get("m5") or {}
-            g = {"nome": simbolos.get(base_id, "?") + "/SOL", "endereco": endereco, "ca": ca,
-                 "preco": num(a.get("base_token_price_usd")), "liq": num(a.get("reserve_in_usd")),
-                 "fdv": num(a.get("fdv_usd")) or num(a.get("market_cap_usd")), "idade": idade,
-                 "vol5": num((a.get("volume_usd") or {}).get("m5")),
-                 "compras": num(tx.get("buys")), "vendas": num(tx.get("sells")),
-                 "var5": num((a.get("price_change_percentage") or {}).get("m5"))}
-            if not analisa(g):
-                if idade > 30:
-                    vistos.add(endereco)
-                continue
-            if len(pos) >= MAX_POS or capital < MARGEM: continue
-            seg = contrato(g["ca"], g["liq"])
-            vistos.add(endereco)
-            if not seg["ok"]:
-                print("FURADA DESCARTADA", g["nome"], seg["txt"])
-                continue
-            abre(g, seg)
+    perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1", "dexbusca")
+    if not perfis: return
+    cas = []
+    for perfil in perfis:
+        if perfil.get("chainId") != "solana": continue
+        ca = perfil.get("tokenAddress", "")
+        if ca and ca not in cas:
+            cas.append(ca)
+    print("dex tokens", len(cas))
+    for i in range(0, len(cas), 30):
+        dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(cas[i:i+30]), "dexbusca")
+        if not dados: continue
+        melhores = {}
+        for par in dados.get("pairs") or []:
+            if par.get("chainId") != "solana": continue
+            ca = par.get("baseToken", {}).get("address", "")
+            liq = num((par.get("liquidity") or {}).get("usd"))
+            atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
+            if ca not in melhores or liq > atual:
+                melhores[ca] = par
+        for par in melhores.values():
+            criado = num(par.get("pairCreatedAt"))
+            idade = (time.time() * 1000 - criado) / 60000 if criado else 999
+            tx = par.get("txns", {}).get("m5", {})
+            tenta({"nome": par.get("baseToken", {}).get("symbol", "?") + "/SOL",
+                   "endereco": par.get("pairAddress", ""),
+                   "ca": par.get("baseToken", {}).get("address", ""),
+                   "preco": num(par.get("priceUsd")),
+                   "liq": num((par.get("liquidity") or {}).get("usd")),
+                   "fdv": num(par.get("fdv")) or num(par.get("marketCap")), "idade": idade,
+                   "vol5": num(par.get("volume", {}).get("m5")),
+                   "compras": num(tx.get("buys")), "vendas": num(tx.get("sells")),
+                   "var5": num(par.get("priceChange", {}).get("m5"))})
 
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
-        "👀 Pools novos Solana via GeckoTerminal\n💧 FDV $15k a $800k\n" +
+        "👀 Tokens novos Solana via DexScreener\n💧 FDV $15k a $800k, Pump aceito\n" +
         "🛡️ Contrato completo: LP 80%, maior carteira ate 20%, criador\n" +
         "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
@@ -262,7 +260,7 @@ def main():
     while True:
         try:
             verifica()
-            if time.time() - ultima >= 60:
+            if time.time() - ultima >= 30:
                 ultima = time.time()
                 procura()
         except Exception as e:
@@ -273,4 +271,4 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
     threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
     threading.Thread(target=keepalive, daemon=True).start()
-    main() 
+    main()
