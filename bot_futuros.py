@@ -1,4 +1,5 @@
 import requests, time, os, threading, builtins, functools
+from datetime import datetime, timezone
 print = functools.partial(builtins.print, flush=True)
 from flask import Flask
 app = Flask(__name__)
@@ -12,8 +13,9 @@ capital = CAPITAL
 pos = {}
 vistos = set()
 stats = {"w": 0, "l": 0, "pnl": 0.0}
-H = {"User-Agent": "Mozilla"}
+H = {"User-Agent": "Mozilla", "Accept": "application/json"}
 espera_ate = 0
+SOL = "So11111111111111111111111111111111111111112"
 
 @app.route("/")
 def home():
@@ -60,7 +62,7 @@ def get_json(url):
             print("429, esperando 2min")
             return None
         if r.status_code != 200:
-            print("status", r.status_code, url[:50])
+            print("status", r.status_code, url[:60])
             return None
         return r.json()
     except Exception as e:
@@ -113,40 +115,25 @@ def contrato(ca, liq):
     print("contrato ok", ca[:8], txt)
     return {"ok": True, "txt": txt}
 
-def analisa(par):
-    base = par.get("baseToken", {})
-    nome = base.get("symbol", "?") + "/SOL"
-    ca = base.get("address", "")
-    endereco = par.get("pairAddress", "")
-    preco = num(par.get("priceUsd"))
-    liq = num((par.get("liquidity") or {}).get("usd"))
-    fdv = num(par.get("fdv")) or num(par.get("marketCap"))
-    criado = num(par.get("pairCreatedAt"))
-    idade = (time.time() * 1000 - criado) / 60000 if criado else 999
-    vol5 = num(par.get("volume", {}).get("m5"))
-    tx = par.get("txns", {}).get("m5", {})
-    compras = num(tx.get("buys"))
-    vendas = num(tx.get("sells"))
-    var5 = num(par.get("priceChange", {}).get("m5"))
-    print(nome, round(idade), "min liq", round(liq), "fdv", round(fdv), "vol5", round(vol5), int(compras), "x", int(vendas), "5m", round(var5))
-    if preco <= 0 or not ca or not endereco: return None
-    if idade > 60: return None
-    if 0 < liq < 8000: return None
-    if fdv < 15000 or fdv > 800000: return None
-    if vol5 < 1000 or compras < 10 or compras <= vendas: return None
-    if var5 > 80: return None
-    if vendas > 0 and compras > vendas * 5:
-        print("WASH DESCARTADA", nome, int(compras), "x", int(vendas))
-        return None
-    ref = liq if liq > 0 else fdv
-    if vol5 > ref * 3:
-        print("WASH DESCARTADA", nome, "vol5", round(vol5), "ref", round(ref))
-        return None
-    score = (2 if ref > 30000 else 1) + (2 if compras > vendas * 1.5 else 1)
-    score += (2 if vol5 > ref * 0.1 else 1) + (1 if idade < 30 else 0)
-    return {"nome": nome, "endereco": endereco, "ca": ca, "preco": preco, "liq": liq,
-            "fdv": fdv, "idade": idade, "vol5": vol5, "compras": compras,
-            "vendas": vendas, "var5": var5, "score": score}
+def analisa(g):
+    print(g["nome"], round(g["idade"]), "min liq", round(g["liq"]), "fdv", round(g["fdv"]),
+          "vol5", round(g["vol5"]), int(g["compras"]), "x", int(g["vendas"]), "5m", round(g["var5"]))
+    if g["preco"] <= 0 or not g["ca"]: return False
+    if g["idade"] > 60: return False
+    if 0 < g["liq"] < 8000: return False
+    if g["fdv"] < 15000 or g["fdv"] > 800000: return False
+    if g["vol5"] < 1000 or g["compras"] < 10 or g["compras"] <= g["vendas"]: return False
+    if g["var5"] > 80: return False
+    if g["vendas"] > 0 and g["compras"] > g["vendas"] * 5:
+        print("WASH DESCARTADA", g["nome"], int(g["compras"]), "x", int(g["vendas"]))
+        return False
+    ref = g["liq"] if g["liq"] > 0 else g["fdv"]
+    if g["vol5"] > ref * 3:
+        print("WASH DESCARTADA", g["nome"], "vol5", round(g["vol5"]), "ref", round(ref))
+        return False
+    g["score"] = (2 if ref > 30000 else 1) + (2 if g["compras"] > g["vendas"] * 1.5 else 1)
+    g["score"] += (2 if g["vol5"] > ref * 0.1 else 1) + (1 if g["idade"] < 30 else 0)
+    return True
 
 def abre(g, seg):
     global capital
@@ -218,36 +205,47 @@ def procura():
     if time.time() < espera_ate:
         print("aguardando 429")
         return
-    perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1")
-    if not perfis: return
-    novos = []
-    for perfil in perfis:
-        if perfil.get("chainId") != "solana": continue
-        ca = perfil.get("tokenAddress", "")
-        if ca and ca not in vistos:
-            vistos.add(ca)
-            novos.append(ca)
-    if not novos:
-        print("sem token novo")
-        return
-    print("tokens novos:", len(novos))
-    for i in range(0, len(novos), 30):
-        dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(novos[i:i+30]))
-        if not dados: continue
-        melhores = {}
-        for par in dados.get("pairs") or []:
-            if par.get("chainId") != "solana": continue
-            ca = par.get("baseToken", {}).get("address", "")
-            liq = num((par.get("liquidity") or {}).get("usd"))
-            atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
-            if ca not in melhores or liq > atual:
-                melhores[ca] = par
-        for par in melhores.values():
-            if par.get("pairAddress") in pos: continue
-            g = analisa(par)
-            if not g: continue
+    for pagina in (1, 2, 3):
+        url = ("https://api.geckoterminal.com/api/v2/networks/solana/new_pools"
+               "?include=base_token,quote_token&page=" + str(pagina))
+        dados = get_json(url)
+        if not dados: return
+        simbolos = {}
+        for inc in dados.get("included") or []:
+            simbolos[inc.get("id", "")] = (inc.get("attributes") or {}).get("symbol", "?")
+        pools = dados.get("data") or []
+        print("pagina", pagina, "pools", len(pools))
+        for pool in pools:
+            a = pool.get("attributes") or {}
+            endereco = a.get("address", "")
+            if not endereco or endereco in vistos or endereco in pos: continue
+            rel = pool.get("relationships") or {}
+            base_id = ((rel.get("base_token") or {}).get("data") or {}).get("id", "")
+            quote_id = ((rel.get("quote_token") or {}).get("data") or {}).get("id", "")
+            ca = base_id.replace("solana_", "")
+            quote = quote_id.replace("solana_", "")
+            if not ca or ca == SOL: continue
+            if quote != SOL and simbolos.get(quote_id) not in ("SOL", "USDC", "USDT"): continue
+            try:
+                criado = datetime.strptime(a.get("pool_created_at", ""), "%Y-%m-%dT%H:%M:%SZ")
+                criado = criado.replace(tzinfo=timezone.utc).timestamp()
+                idade = (time.time() - criado) / 60
+            except:
+                idade = 999
+            tx = (a.get("transactions") or {}).get("m5") or {}
+            g = {"nome": simbolos.get(base_id, "?") + "/SOL", "endereco": endereco, "ca": ca,
+                 "preco": num(a.get("base_token_price_usd")), "liq": num(a.get("reserve_in_usd")),
+                 "fdv": num(a.get("fdv_usd")) or num(a.get("market_cap_usd")), "idade": idade,
+                 "vol5": num((a.get("volume_usd") or {}).get("m5")),
+                 "compras": num(tx.get("buys")), "vendas": num(tx.get("sells")),
+                 "var5": num((a.get("price_change_percentage") or {}).get("m5"))}
+            if not analisa(g):
+                if idade > 30:
+                    vistos.add(endereco)
+                continue
             if len(pos) >= MAX_POS or capital < MARGEM: continue
             seg = contrato(g["ca"], g["liq"])
+            vistos.add(endereco)
             if not seg["ok"]:
                 print("FURADA DESCARTADA", g["nome"], seg["txt"])
                 continue
@@ -255,7 +253,7 @@ def procura():
 
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
-        "👀 Tokens novos Solana via DexScreener\n💧 FDV $15k a $800k, Pump aceito\n" +
+        "👀 Pools novos Solana via GeckoTerminal\n💧 FDV $15k a $800k\n" +
         "🛡️ Contrato completo: LP 80%, maior carteira ate 20%, criador\n" +
         "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
@@ -275,4 +273,4 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
     threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
     threading.Thread(target=keepalive, daemon=True).start()
-    main()
+    main() 
