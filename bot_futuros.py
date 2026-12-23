@@ -61,24 +61,50 @@ def get_json(url):
         print("erro", e)
         return None
 
-def contrato(ca):
-    dados = get_json("https://api.rugcheck.xyz/v1/tokens/" + ca + "/report/summary")
-    if not dados:
+def contrato(ca, liq):
+    d = get_json("https://api.rugcheck.xyz/v1/tokens/" + ca + "/report")
+    if not d:
         return {"ok": True, "txt": "sem dados no RugCheck"}
-    riscos = dados.get("risks") or []
+    if d.get("rugged"):
+        return {"ok": False, "txt": "ja rugou"}
+    if d.get("freezeAuthority"):
+        return {"ok": False, "txt": "freeze ativo"}
+    if d.get("mintAuthority"):
+        return {"ok": False, "txt": "mint ativo"}
+    riscos = d.get("risks") or []
     graves = [r.get("name", "") for r in riscos if r.get("level") == "danger"]
-    score = dados.get("score_normalised")
-    if score is None:
-        score = dados.get("score")
-    print("rugcheck", ca[:8], "score", score, "graves", graves)
     if graves:
         return {"ok": False, "txt": ", ".join(graves)}
-    avisos = [r.get("name", "") for r in riscos if r.get("level") == "warn"]
+    lp_travada = None
+    for m in d.get("markets") or []:
+        pct = num((m.get("lp") or {}).get("lpLockedPct"))
+        if lp_travada is None or pct > lp_travada:
+            lp_travada = pct
+    if liq > 0 and lp_travada is not None and lp_travada < 80:
+        return {"ok": False, "txt": "liquidez travada so " + str(round(lp_travada)) + "%"}
+    holders = []
+    for h in d.get("topHolders") or []:
+        pct = num(h.get("pct"))
+        if 0 < pct < 50:
+            holders.append(pct)
+    holders.sort(reverse=True)
+    maior = holders[0] if holders else 0
+    top10 = sum(holders[:10])
+    if maior > 15:
+        return {"ok": False, "txt": "maior carteira " + str(round(maior, 1)) + "%"}
+    if top10 > 40:
+        return {"ok": False, "txt": "top10 com " + str(round(top10, 1)) + "%"}
+    supply = num((d.get("token") or {}).get("supply"))
+    criador = num(d.get("creatorBalance"))
+    criador_pct = criador / supply * 100 if supply > 0 and criador > 0 else 0
+    if criador_pct > 5:
+        return {"ok": False, "txt": "criador segura " + str(round(criador_pct, 1)) + "%"}
     txt = "limpo"
-    if score is not None:
-        txt += ", risco " + str(score)
-    if avisos:
-        txt += " | atencao: " + ", ".join(avisos[:2])
+    if lp_travada is not None and liq > 0:
+        txt += ", LP travada " + str(round(lp_travada)) + "%"
+    if maior > 0:
+        txt += ", maior carteira " + str(round(maior, 1)) + "%"
+    print("contrato ok", ca[:8], txt)
     return {"ok": True, "txt": txt}
 
 def analisa(par):
@@ -206,7 +232,7 @@ def procura():
             g = analisa(par)
             if not g: continue
             if len(pos) >= MAX_POS or capital < MARGEM: continue
-            seg = contrato(g["ca"])
+            seg = contrato(g["ca"], g["liq"])
             if not seg["ok"]:
                 print("FURADA DESCARTADA", g["nome"], seg["txt"])
                 continue
@@ -215,7 +241,8 @@ def procura():
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
         "👀 Tokens novos Solana via DexScreener\n💧 FDV $15k a $800k, Pump aceito\n" +
-        "🛡️ Contrato checado no RugCheck\n🚫 Ja subiu +80% em 5min nao entra\n" +
+        "🛡️ Contrato completo: LP travada, maior carteira, criador\n" +
+        "🚫 Ja subiu +80% em 5min nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
         "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
     while True:
