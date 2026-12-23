@@ -11,11 +11,11 @@ app = Flask(__name__)
 CAPITAL_INICIAL = 30.0
 MARGEM = 5.0
 MAX_POS = 6
-IDADE_MAX_MIN = 30
+IDADE_MAX_MIN = 60
 LIQ_MIN = 8000
-FDV_MIN = 20000
+FDV_MIN = 15000
 FDV_MAX = 800000
-VOL5_MIN = 2000
+VOL5_MIN = 1000
 STOP_INICIAL = 25.0
 ATIVA_TRAILING = 30.0
 DIST_TRAILING = 20.0
@@ -90,8 +90,8 @@ def analisa(par):
     ca = base.get("address", "")
     endereco = par.get("pairAddress", "")
     preco = num(par.get("priceUsd"))
-    liq = num(par.get("liquidity", {}).get("usd"))
-    fdv = num(par.get("fdv"))
+    liq = num((par.get("liquidity") or {}).get("usd"))
+    fdv = num(par.get("fdv")) or num(par.get("marketCap"))
     criado = num(par.get("pairCreatedAt"))
     idade = (time.time() * 1000 - criado) / 60000 if criado else 999
     vol5 = num(par.get("volume", {}).get("m5"))
@@ -103,7 +103,9 @@ def analisa(par):
           "vol5", round(vol5), "buys", compras, "sells", vendas, "5m", round(var5, 1))
     if preco <= 0 or not endereco or not ca:
         return None
-    if idade > IDADE_MAX_MIN or liq < LIQ_MIN:
+    if idade > IDADE_MAX_MIN:
+        return None
+    if liq > 0 and liq < LIQ_MIN:
         return None
     if fdv < FDV_MIN or fdv > FDV_MAX:
         return None
@@ -111,11 +113,12 @@ def analisa(par):
         return None
     if var5 > 300:
         return None
+    ref = liq if liq > 0 else fdv
     score = 0
-    score += 2 if liq > 20000 else 1
+    score += 2 if ref > 30000 else 1
     score += 2 if compras > vendas * 1.5 else 1
-    score += 2 if vol5 > liq * 0.3 else 1
-    score += 1 if idade < 10 else 0
+    score += 2 if vol5 > ref * 0.1 else 1
+    score += 1 if idade < 30 else 0
     return {"nome": nome, "endereco": endereco, "ca": ca, "preco": preco, "liq": liq,
             "fdv": fdv, "idade": idade, "vol5": vol5, "compras": compras,
             "vendas": vendas, "var5": var5, "score": score}
@@ -126,10 +129,11 @@ def abre(g):
                           "topo": g["preco"], "stop_pct": -STOP_INICIAL,
                           "abriu": time.time(), "trailing": False}
     capital -= MARGEM
+    liq_txt = "$" + str(round(g["liq"])) if g["liq"] > 0 else "curva Pump"
     t = "💎 GEMA NO LANCAMENTO - " + g["nome"] + "\n━━━━━━━━━━━━━━\n🧪 Teste, sem dinheiro\n"
     t += "⭐ Score " + str(g["score"]) + "/7 | Idade " + str(round(g["idade"])) + "min\n"
     t += "💰 Entrada: $" + fmt(g["preco"]) + " Margem $" + str(MARGEM) + "\n"
-    t += "💧 Liquidez: $" + str(round(g["liq"])) + " | FDV: $" + str(round(g["fdv"])) + "\n"
+    t += "💧 Liquidez: " + liq_txt + " | FDV: $" + str(round(g["fdv"])) + "\n"
     t += "🔥 Vol 5min: $" + str(round(g["vol5"])) + " | Compras " + str(int(g["compras"])) + " x Vendas " + str(int(g["vendas"])) + "\n"
     t += "📊 5min: " + sinal(g["var5"]) + "%\n"
     t += "🚀 Sem teto: +30% trava, persegue topo 20% atras\n"
@@ -221,8 +225,9 @@ def procura():
             if par.get("chainId") != "solana":
                 continue
             ca = par.get("baseToken", {}).get("address", "")
-            liq = num(par.get("liquidity", {}).get("usd"))
-            if ca not in melhores or liq > num(melhores[ca].get("liquidity", {}).get("usd")):
+            liq = num((par.get("liquidity") or {}).get("usd"))
+            atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
+            if ca not in melhores or liq > atual:
                 melhores[ca] = par
         for par in melhores.values():
             if par.get("pairAddress") in pos:
@@ -234,7 +239,7 @@ def procura():
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
            "👀 Tokens novos Solana via DexScreener\n"
-           "💧 Liquidez min $8k | FDV $20k a $800k\n"
+           "💧 FDV $15k a $800k, Pump aceito\n"
            "🔥 Compra maior que venda, volume acordando\n"
            "🚀 Sem teto: +30% trava, persegue topo 20% atras\n"
            "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + contador())
