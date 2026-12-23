@@ -164,4 +164,125 @@ def fecha(endereco, preco):
     pct = (preco / p["entrada"] - 1) * 100
     lucro = MARGEM * pct / 100 - MARGEM * 0.01
     capital += MARGEM + lucro
-    stats
+    stats["pnl"] += lucro
+    if lucro > 0:
+        stats["w"] += 1
+        tit = "✅ TENDENCIA PAGOU - "
+    else:
+        stats["l"] += 1
+        tit = "🛑 TENDENCIA MORREU - "
+    mins = int((time.time() - p["abriu"]) / 60)
+    t = tit + p["nome"] + "\n━━━━━━━━━━━━━━\n"
+    t += "💰 Entrada: $" + fmt(p["entrada"]) + "\n💰 Saida: $" + fmt(preco) + "\n"
+    t += "🔝 Topo: " + sinal((p["topo"] / p["entrada"] - 1) * 100) + "%\n"
+    t += "📊 Saida: " + sinal(pct) + "% | Ficou " + str(mins) + "min\n"
+    t += "💵 Lucro: $" + str(round(lucro, 2)) + "\n"
+    t += "🔴 VENDER: https://jup.ag/swap/" + p["ca"] + "-SOL\n"
+    enviar(t + placar())
+
+def verifica():
+    if not pos: return
+    dados = get_json("https://api.dexscreener.com/latest/dex/pairs/solana/" + ",".join(pos.keys()), "dexpreco")
+    if not dados: return
+    for par in dados.get("pairs") or []:
+        endereco = par.get("pairAddress", "")
+        if endereco not in pos: continue
+        preco = num(par.get("priceUsd"))
+        if preco <= 0: continue
+        p = pos[endereco]
+        p["topo"] = max(p["topo"], preco)
+        pct = (preco / p["entrada"] - 1) * 100
+        topo_pct = (p["topo"] / p["entrada"] - 1) * 100
+        if topo_pct >= 30:
+            trava = max(5.0, topo_pct - 20)
+            if trava > p["stop"]:
+                p["stop"] = trava
+                if not p["travou"]:
+                    p["travou"] = True
+                    enviar("🔒 TENDENCIA TRAVOU - " + p["nome"] + "\nTopo " + sinal(topo_pct) +
+                        "% | travado " + sinal(trava) + "%\nDeixa correr, sem teto\n" +
+                        "🔴 VENDER: https://jup.ag/swap/" + p["ca"] + "-SOL")
+        if pct <= p["stop"]:
+            fecha(endereco, preco)
+
+def coleta(url, fonte):
+    lista = get_json(url, fonte)
+    if not lista: return
+    for item in lista:
+        if item.get("chainId") != "solana": continue
+        ca = item.get("tokenAddress", "")
+        if ca and ca not in vistos and ca not in pendentes:
+            pendentes.append(ca)
+
+def procura():
+    coleta("https://api.dexscreener.com/token-profiles/latest/v1", "dexperfil")
+    coleta("https://api.dexscreener.com/token-boosts/latest/v1", "dexboost")
+    coleta("https://api.dexscreener.com/token-boosts/top/v1", "dextop")
+    if not pendentes:
+        print("sem token novo")
+        return
+    print("pendentes:", len(pendentes))
+    lote = pendentes[:30]
+    dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(lote), "dextoken")
+    if not dados:
+        print("segurando fila pra proxima rodada")
+        return
+    for ca in lote:
+        vistos.add(ca)
+        pendentes.remove(ca)
+    melhores = {}
+    for par in dados.get("pairs") or []:
+        if par.get("chainId") != "solana": continue
+        ca = par.get("baseToken", {}).get("address", "")
+        liq = num((par.get("liquidity") or {}).get("usd"))
+        atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
+        if ca not in melhores or liq > atual:
+            melhores[ca] = par
+    for par in melhores.values():
+        if par.get("pairAddress") in pos: continue
+        criado = num(par.get("pairCreatedAt"))
+        idade = (time.time() * 1000 - criado) / 60000 if criado else 999
+        tx = par.get("txns", {}).get("m5", {})
+        g = {"nome": par.get("baseToken", {}).get("symbol", "?") + "/SOL",
+             "endereco": par.get("pairAddress", ""),
+             "ca": par.get("baseToken", {}).get("address", ""),
+             "preco": num(par.get("priceUsd")),
+             "liq": num((par.get("liquidity") or {}).get("usd")),
+             "fdv": num(par.get("fdv")) or num(par.get("marketCap")), "idade": idade,
+             "vol5": num(par.get("volume", {}).get("m5")),
+             "compras": num(tx.get("buys")), "vendas": num(tx.get("sells")),
+             "var5": num(par.get("priceChange", {}).get("m5")),
+             "var1h": num(par.get("priceChange", {}).get("h1"))}
+        if not analisa(g): continue
+        if len(pos) >= MAX_POS or capital < MARGEM: continue
+        seg = contrato(g["ca"], g["liq"])
+        if not seg["ok"]:
+            print("FURADA DESCARTADA", g["nome"], seg["txt"])
+            continue
+        abre(g, seg)
+
+def main():
+    enviar("📈 CACADOR DE TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
+        "👀 Tokens Solana ate 60min: perfis novos + boost/alta\n" +
+        "📊 Com 15min+ so entra com 1h positiva\n" +
+        "💧 FDV $15k a $800k, Pump aceito\n" +
+        "🛡️ Contrato completo: LP 80%, maior carteira ate 20%, criador\n" +
+        "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
+        "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
+        "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
+    ultima = 0
+    while True:
+        try:
+            verifica()
+            if time.time() - ultima >= 60:
+                ultima = time.time()
+                procura()
+        except Exception as e:
+            print("Erro", e)
+        time.sleep(10)
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", 10000))
+    threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
+    threading.Thread(target=keepalive, daemon=True).start()
+    main()
