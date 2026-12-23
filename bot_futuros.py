@@ -13,6 +13,7 @@ pos = {}
 vistos = set()
 stats = {"w": 0, "l": 0, "pnl": 0.0}
 H = {"User-Agent": "Mozilla"}
+espera_ate = 0
 
 @app.route("/")
 def home():
@@ -51,8 +52,13 @@ def placar():
         "\n⚽ " + str(stats["w"]) + "W x " + str(stats["l"]) + "L PnL $" + str(round(stats["pnl"], 2)))
 
 def get_json(url):
+    global espera_ate
     try:
         r = requests.get(url, timeout=20, headers=H)
+        if r.status_code == 429:
+            espera_ate = time.time() + 120
+            print("429, esperando 2min")
+            return None
         if r.status_code != 200:
             print("status", r.status_code, url[:50])
             return None
@@ -130,7 +136,7 @@ def analisa(par):
     if vol5 < 1000 or compras < 10 or compras <= vendas: return None
     if var5 > 80: return None
     if vendas > 0 and compras > vendas * 5:
-        print("WASH DESCARTADA", nome, "compras", int(compras), "x vendas", int(vendas))
+        print("WASH DESCARTADA", nome, int(compras), "x", int(vendas))
         return None
     ref = liq if liq > 0 else fdv
     if vol5 > ref * 3:
@@ -209,6 +215,9 @@ def verifica():
             fecha(endereco, preco)
 
 def procura():
+    if time.time() < espera_ate:
+        print("aguardando 429")
+        return
     perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1")
     if not perfis: return
     novos = []
@@ -251,13 +260,16 @@ def main():
         "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
         "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
+    ultima = 0
     while True:
         try:
             verifica()
-            procura()
+            if time.time() - ultima >= 60:
+                ultima = time.time()
+                procura()
         except Exception as e:
             print("Erro", e)
-        time.sleep(20)
+        time.sleep(10)
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
