@@ -96,7 +96,7 @@ def contrato(ca, liq):
     holders.sort(reverse=True)
     maior = holders[0] if holders else 0
     top10 = sum(holders[:10])
-    if maior > 15:
+    if maior > 20:
         return {"ok": False, "txt": "maior carteira " + str(round(maior, 1)) + "%"}
     if top10 > 40:
         return {"ok": False, "txt": "top10 com " + str(round(top10, 1)) + "%"}
@@ -256,7 +256,7 @@ def procura():
 def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
         "👀 Tokens novos Solana via DexScreener\n💧 FDV $15k a $800k, Pump aceito\n" +
-        "🛡️ Contrato completo: LP travada, maior carteira, criador\n" +
+        "🛡️ Contrato completo: LP 80%, maior carteira ate 20%, criador\n" +
         "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
         "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
