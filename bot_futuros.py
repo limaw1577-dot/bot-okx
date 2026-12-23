@@ -48,7 +48,8 @@ def enviar(msg):
         return
     try:
         requests.post("https://api.telegram.org/bot" + TOKEN + "/sendMessage",
-                      json={"chat_id": CHAT, "text": msg}, timeout=15)
+                      json={"chat_id": CHAT, "text": msg, "disable_web_page_preview": True},
+                      timeout=15)
     except Exception as e:
         print("TELEGRAM ERRO", e)
 
@@ -195,65 +196,4 @@ def verifica():
                     enviar("🔒 GEMA TRAVOU - " + p["nome"] + "\nTopo " + sinal(topo_pct) +
                            "% | travado " + sinal(trava) + "%\nDeixa correr, sem teto\n"
                            "🔴 VENDER: https://jup.ag/swap/" + p["ca"] + "-SOL")
-        print("CHECK", p["nome"], round(pct, 1), "topo", round(topo_pct, 1), "stop", round(p["stop_pct"], 1))
-        if pct <= p["stop_pct"]:
-            fecha(endereco, preco)
-
-def procura():
-    perfis = get_json("https://api.dexscreener.com/token-profiles/latest/v1")
-    if not perfis:
-        return
-    novos = []
-    for perfil in perfis:
-        if perfil.get("chainId") != "solana":
-            continue
-        ca = perfil.get("tokenAddress", "")
-        if ca and ca not in vistos:
-            vistos.add(ca)
-            novos.append(ca)
-    if not novos:
-        print("sem token novo")
-        return
-    print("tokens novos:", len(novos))
-    for i in range(0, len(novos), 30):
-        lote = ",".join(novos[i:i + 30])
-        dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + lote)
-        if not dados:
-            continue
-        melhores = {}
-        for par in dados.get("pairs") or []:
-            if par.get("chainId") != "solana":
-                continue
-            ca = par.get("baseToken", {}).get("address", "")
-            liq = num((par.get("liquidity") or {}).get("usd"))
-            atual = num((melhores.get(ca, {}).get("liquidity") or {}).get("usd"))
-            if ca not in melhores or liq > atual:
-                melhores[ca] = par
-        for par in melhores.values():
-            if par.get("pairAddress") in pos:
-                continue
-            g = analisa(par)
-            if g and len(pos) < MAX_POS and capital >= MARGEM:
-                abre(g)
-
-def main():
-    enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n"
-           "👀 Tokens novos Solana via DexScreener\n"
-           "💧 FDV $15k a $800k, Pump aceito\n"
-           "🔥 Compra maior que venda, volume acordando\n"
-           "🚀 Sem teto: +30% trava, persegue topo 20% atras\n"
-           "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + contador())
-    while True:
-        try:
-            verifica()
-            procura()
-            time.sleep(20)
-        except Exception as e:
-            print("Erro", e)
-            time.sleep(20)
-
-if __name__ == "__main__":
-    port = int(os.getenv("PORT", 10000))
-    threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
-    threading.Thread(target=keepalive, daemon=True).start()
-    main()
+        print("CHECK", p["nome"], round(pct, 1), "topo", round(topo_pct, 1), "stop",
