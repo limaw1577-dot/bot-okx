@@ -129,7 +129,13 @@ def analisa(par):
     if fdv < 15000 or fdv > 800000: return None
     if vol5 < 1000 or compras < 10 or compras <= vendas: return None
     if var5 > 80: return None
+    if vendas > 0 and compras > vendas * 5:
+        print("WASH DESCARTADA", nome, "compras", int(compras), "x vendas", int(vendas))
+        return None
     ref = liq if liq > 0 else fdv
+    if vol5 > ref * 3:
+        print("WASH DESCARTADA", nome, "vol5", round(vol5), "ref", round(ref))
+        return None
     score = (2 if ref > 30000 else 1) + (2 if compras > vendas * 1.5 else 1)
     score += (2 if vol5 > ref * 0.1 else 1) + (1 if idade < 30 else 0)
     return {"nome": nome, "endereco": endereco, "ca": ca, "preco": preco, "liq": liq,
@@ -242,7 +248,7 @@ def main():
     enviar("💎 CACADOR DE GEMA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
         "👀 Tokens novos Solana via DexScreener\n💧 FDV $15k a $800k, Pump aceito\n" +
         "🛡️ Contrato completo: LP travada, maior carteira, criador\n" +
-        "🚫 Ja subiu +80% em 5min nao entra\n" +
+        "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
         "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
     while True:
