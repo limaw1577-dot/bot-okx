@@ -246,8 +246,7 @@ def procura(mapa):
         if info == "FAREJANDO":
             if agora - farejou.get(inst, 0) > 3600:
                 farejou[inst] = agora
-                enviar("👃 FAREJANDO - " + inst + "\nMola encolhida, volume acordando\n💰 $" +
-                       fmt(preco) + " | 24h: " + sinal(v24) + "%\n👀 De olho, direcao quem decide e o rompimento")
+                print("FAREJANDO em silencio:", inst)
         elif info and len(pos) < MAX_POS and capital >= MARGEM:
             abre_posicao(inst, preco, info)
 
