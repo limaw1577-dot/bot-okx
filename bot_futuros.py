@@ -1,4 +1,4 @@
-# BOT PACIENTE - BANCA $30 - 6x $5 - GANHO, PERDA E ACERTO
+# BOT PACIENTE - BANCA $30 - 6x $5 - ESTILO SNIPER
 import time
 import os
 import requests
@@ -32,12 +32,13 @@ FDV_MIN       = 15000
 FDV_MAX       = 800000
 STOP_LOSS     = -25
 TRAVA_LIGA    = 30
-TRAVA_QUEDA   = 15
+TRAVA_ATRAS   = 20     # persegue topo 20% atras
 TEMPO_MAX_MIN = 180
 INTERVALO     = 60
 RESUMO_CADA   = 300
 
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+LINHA = "━━━━━━━━━━━━━━"
 
 posicoes = {}
 vistos = {}
@@ -79,16 +80,25 @@ def num(v):
 def livre():
     return BANCA + fechado - len(posicoes) * ENTRADA
 
-def acerto():
+def acerto_txt():
     total = wins + losses
     if total == 0:
-        return "🎯 Acerto -- (0W x 0L)"
-    return f"🎯 Acerto {wins / total * 100:.0f}% ({wins}W x {losses}L)"
+        return "--"
+    return f"{wins / total * 100:.0f}%"
+
+def rodape():
+    return (f"🎯 Gemas: {len(posicoes)}/{MAX_GEMAS}\n"
+            f"💰 Livre: ${livre():.1f}\n"
+            f"⚽ {wins}W x {losses}L PnL ${fechado:+.1f} | Acerto {acerto_txt()}")
 
 def analisar(mint):
     p = melhor_par(mint)
     if not p:
         return
+    criado = p.get("pairCreatedAt")
+    if not criado:
+        return
+    idade = (time.time() * 1000 - criado) / 60000
     nome = (p.get("baseToken") or {}).get("symbol", "?")
     fdv = num(p.get("fdv"))
     tx = (p.get("txns") or {}).get("h1") or {}
@@ -96,7 +106,7 @@ def analisar(mint):
     var1h = num((p.get("priceChange") or {}).get("h1"))
     preco = num(p.get("priceUsd"))
 
-    print(f"{nome} FDV ${fdv:,.0f} {compras}x{vendas} 1h {var1h:+.0f}%")
+    print(f"{nome} {idade:.0f}min FDV ${fdv:,.0f} {compras}x{vendas} 1h {var1h:+.0f}%")
 
     if not (FDV_MIN <= fdv <= FDV_MAX):
         return
@@ -108,10 +118,17 @@ def analisar(mint):
     posicoes[mint] = {"nome": nome, "entrada": preco, "t": time.time(),
                       "topo": 0.0, "var": 0.0}
     enviar_telegram(
-        f"🟢 COMPRA {nome}\n"
-        f"{mint}\n"
-        f"💰 Entrou ${ENTRADA:.0f}\n"
-        f"💎 Gemas {len(posicoes)}/{MAX_GEMAS} | Livre ${livre():.0f}"
+        f"🎯 PACIENTE ENTROU - {nome}/SOL\n"
+        f"{LINHA}\n"
+        f"🧪 Teste, sem dinheiro\n"
+        f"👶 Idade: {idade:.0f}min\n"
+        f"💰 Market cap entrada: ${fdv:,.0f} | Margem ${ENTRADA:.1f}\n"
+        f"🚀 Sem teto: +{TRAVA_LIGA}% trava, persegue topo {TRAVA_ATRAS}% atras\n"
+        f"🔴 Stop {STOP_LOSS}%\n"
+        f"📄 CA: {mint}\n"
+        f"🟢 COMPRAR: https://jup.ag/swap/SOL-{mint}\n"
+        f"🔗 Pump: https://pump.fun/coin/{mint}\n"
+        f"\n{rodape()}"
     )
 
 def checar_posicoes():
@@ -132,11 +149,11 @@ def checar_posicoes():
 
         motivo = None
         if var <= STOP_LOSS:
-            motivo = "STOP"
-        elif pos["topo"] >= TRAVA_LIGA and var <= pos["topo"] - TRAVA_QUEDA:
-            motivo = "TRAVA"
+            motivo = "Stop"
+        elif pos["topo"] >= TRAVA_LIGA and var <= pos["topo"] * (1 - TRAVA_ATRAS / 100):
+            motivo = "Trava"
         elif idade_pos >= TEMPO_MAX_MIN:
-            motivo = "TEMPO"
+            motivo = "Tempo"
 
         if motivo:
             lucro = ENTRADA * var / 100
@@ -148,56 +165,22 @@ def checar_posicoes():
             del posicoes[mint]
             vistos[mint] = time.time() + 3600
             enviar_telegram(
-                f"🔴 VENDE {pos['nome']} {motivo}\n"
-                f"{mint}\n"
-                f"{'✅ GANHO' if lucro >= 0 else '❌ PERDA'} ${lucro:+.2f} ({var:+.0f}%)\n"
-                f"{acerto()}\n"
-                f"💵 Fechado no total ${fechado:+.2f} | Banca ${BANCA + fechado:.2f}\n"
-                f"💎 Gemas {len(posicoes)}/{MAX_GEMAS} | Livre ${livre():.0f}"
+                f"🎯 PACIENTE SAIU - {pos['nome']}/SOL\n"
+                f"{LINHA}\n"
+                f"🧪 Teste, sem dinheiro\n"
+                f"{'✅ GANHO' if lucro >= 0 else '❌ PERDA'} ${lucro:+.2f} ({var:+.0f}%) | {motivo}\n"
+                f"🎯 Acerto {acerto_txt()} ({wins}W x {losses}L)\n"
+                f"📄 CA: {mint}\n"
+                f"🔴 VENDER: https://jup.ag/swap/{mint}-SOL\n"
+                f"\n{rodape()}"
             )
 
 def placar():
     if not posicoes and wins + losses == 0:
         return
-    linhas = ["📊 PLACAR"]
+    linhas = [f"🎯 PLACAR PACIENTE", LINHA]
     aberto = 0.0
     for pos in posicoes.values():
         lucro = ENTRADA * pos["var"] / 100
         aberto += lucro
-        linhas.append(f"{pos['nome']} {pos['var']:+.0f}% (${lucro:+.2f})")
-    linhas.append(acerto())
-    linhas.append(f"💵 Aberto ${aberto:+.2f} | Fechado ${fechado:+.2f} | "
-                  f"Banca ${BANCA + fechado + aberto:.2f}")
-    linhas.append(f"💎 Gemas {len(posicoes)}/{MAX_GEMAS} | Livre ${livre():.0f}")
-    enviar_telegram("\n".join(linhas))
-
-def loop_bot():
-    global ultimo_resumo
-    enviar_telegram(
-        "🤖 BOT PACIENTE LIGADO\n"
-        f"Banca ${BANCA:.0f} | {MAX_GEMAS} entradas de ${ENTRADA:.0f}\n"
-        f"💎 Gemas 0/{MAX_GEMAS} | Livre ${BANCA:.0f}"
-    )
-    while True:
-        try:
-            checar_posicoes()
-            agora = time.time()
-            candidatos = [m for m in perfis()
-                          if m not in posicoes and vistos.get(m, 0) < agora - 300]
-            print(f"perfis novos: {len(candidatos)} | gemas: {len(posicoes)}")
-            for mint in candidatos[:25]:
-                vistos[mint] = agora
-                analisar(mint)
-                time.sleep(1)
-            if agora - ultimo_resumo >= RESUMO_CADA:
-                ultimo_resumo = agora
-                placar()
-        except Exception as e:
-            print(f"Erro geral: {e}")
-        time.sleep(INTERVALO)
-
-threading.Thread(target=loop_bot, daemon=True).start()
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+        linhas.append(f"{pos['nome']} {pos['var']:+.0f}% (${lucro:+.2
