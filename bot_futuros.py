@@ -1,4 +1,10 @@
-import requests, time, os, threading, builtins, functools
+import subprocess, sys
+try:
+    import websocket
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "websocket-client", "-q"])
+    import websocket
+import requests, time, os, threading, builtins, functools, json
 print = functools.partial(builtins.print, flush=True)
 from flask import Flask
 app = Flask(__name__)
@@ -6,20 +12,21 @@ app = Flask(__name__)
 CAPITAL = 30.0
 MARGEM = 5.0
 MAX_POS = 6
+ESPERA_MIN = 12
 TOKEN = os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 CHAT = os.getenv("CHAT_ID") or os.getenv("TELEGRAM_CHAT_ID")
 capital = CAPITAL
 pos = {}
 vistos = set()
-pendentes = []
+fila = {}
 stats = {"w": 0, "l": 0, "pnl": 0.0}
 H = {"User-Agent": "Mozilla", "Accept": "application/json"}
 espera = {}
-contador = 0
+trava = threading.Lock()
 
 @app.route("/")
 def home():
-    return "GEMA TENDENCIA LIGADO"
+    return "RADAR TENDENCIA LIGADO"
 
 def keepalive():
     url = os.getenv("RENDER_EXTERNAL_URL")
@@ -126,7 +133,7 @@ def analisa(g):
     if g["fdv"] < 15000 or g["fdv"] > 800000: return False
     if g["compras"] <= g["vendas"]: return False
     if g["var5"] > 80: return False
-    if g["idade"] >= 15 and g["var1h"] <= 0:
+    if g["var1h"] <= 0:
         print("SEM TENDENCIA", g["nome"], "1h", round(g["var1h"]))
         return False
     if g["vendas"] > 0 and g["compras"] > g["vendas"] * 5:
@@ -195,46 +202,35 @@ def verifica():
         pct = (preco / p["entrada"] - 1) * 100
         topo_pct = (p["topo"] / p["entrada"] - 1) * 100
         if topo_pct >= 30:
-            trava = max(5.0, topo_pct - 20)
-            if trava > p["stop"]:
-                p["stop"] = trava
+            trava_pct = max(5.0, topo_pct - 20)
+            if trava_pct > p["stop"]:
+                p["stop"] = trava_pct
                 if not p["travou"]:
                     p["travou"] = True
                     enviar("🔒 TENDENCIA TRAVOU - " + p["nome"] + "\nTopo " + sinal(topo_pct) +
-                        "% | travado " + sinal(trava) + "%\nDeixa correr, sem teto\n" +
+                        "% | travado " + sinal(trava_pct) + "%\nDeixa correr, sem teto\n" +
                         "🔴 VENDER: https://jup.ag/swap/" + p["ca"] + "-SOL")
         if pct <= p["stop"]:
             fecha(endereco, preco)
 
-def coleta(url, fonte):
-    lista = get_json(url, fonte)
-    if not lista: return
-    for item in lista:
-        if item.get("chainId") != "solana": continue
-        ca = item.get("tokenAddress", "")
-        if ca and ca not in vistos and ca not in pendentes:
-            pendentes.append(ca)
-
 def procura():
-    global contador
-    fontes = [("https://api.dexscreener.com/token-profiles/latest/v1", "dexperfil"),
-              ("https://api.dexscreener.com/token-boosts/latest/v1", "dexboost"),
-              ("https://api.dexscreener.com/token-boosts/top/v1", "dextop")]
-    url, fonte = fontes[contador % 3]
-    contador += 1
-    coleta(url, fonte)
-    if not pendentes:
-        print("sem token novo")
+    agora = time.time()
+    with trava:
+        prontos = [ca for ca, quando in fila.items() if agora >= quando][:30]
+        for ca in prontos:
+            del fila[ca]
+            vistos.add(ca)
+        esperando = len(fila)
+    print("radar: esperando", esperando, "| revisitando", len(prontos))
+    if not prontos:
         return
-    print("pendentes:", len(pendentes))
-    lote = pendentes[:30]
-    dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(lote), "dextoken")
+    dados = get_json("https://api.dexscreener.com/latest/dex/tokens/" + ",".join(prontos), "dextoken")
     if not dados:
-        print("segurando fila pra proxima rodada")
+        with trava:
+            for ca in prontos:
+                fila[ca] = agora + 60
+                vistos.discard(ca)
         return
-    for ca in lote:
-        vistos.add(ca)
-        pendentes.remove(ca)
     melhores = {}
     for par in dados.get("pairs") or []:
         if par.get("chainId") != "solana": continue
@@ -266,20 +262,51 @@ def procura():
             continue
         abre(g, seg)
 
+def on_message(ws, msg):
+    try:
+        d = json.loads(msg)
+    except:
+        return
+    if d.get("txType") != "create":
+        return
+    mint = d.get("mint", "")
+    dev = num(d.get("solAmount"))
+    if not mint or dev < 0.1 or dev > 2.0:
+        return
+    with trava:
+        if mint in vistos or mint in fila or len(fila) > 3000:
+            return
+        fila[mint] = time.time() + ESPERA_MIN * 60
+    print("RADAR anotou", d.get("symbol"), "dev", round(dev, 2), "SOL, revisita em", ESPERA_MIN, "min")
+
+def on_open(ws):
+    print("radar conectado na Pump.fun")
+    ws.send(json.dumps({"method": "subscribeNewToken"}))
+
+def ouve():
+    while True:
+        try:
+            ws = websocket.WebSocketApp("wss://pumpportal.fun/api/data",
+                on_open=on_open, on_message=on_message)
+            ws.run_forever(ping_interval=30)
+        except Exception as e:
+            print("ws erro", e)
+        print("radar reconectando em 5s")
+        time.sleep(5)
+
 def main():
-    enviar("📈 CACADOR DE TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
-        "👀 Tokens Solana ate 60min: perfis + boost/alta revezando\n" +
-        "📊 Com 15min+ so entra com 1h positiva\n" +
-        "💧 FDV $15k a $800k, Pump aceito\n" +
+    enviar("📡 RADAR DE TENDENCIA LIGADO\n━━━━━━━━━━━━━━\n🧪 So mentirinha, sem dinheiro\n" +
+        "👶 Ouve nascimento na Pump.fun, nao compra\n" +
+        "⏰ Revisita aos " + str(ESPERA_MIN) + "min: so entra com tendencia provada\n" +
+        "📊 1h positiva, compras ganhando, FDV $15k a $800k\n" +
         "🛡️ Contrato completo: LP 80%, maior carteira ate 20%, criador\n" +
-        "🚫 +80% em 5min, wash trading e compra 5x venda nao entra\n" +
         "🚀 Sem teto: +30% trava, persegue topo 20% atras\n" +
         "🛑 Stop -25% | Margem $" + str(MARGEM) + " Max " + str(MAX_POS) + "\n" + placar())
     ultima = 0
     while True:
         try:
             verifica()
-            if time.time() - ultima >= 90:
+            if time.time() - ultima >= 60:
                 ultima = time.time()
                 procura()
         except Exception as e:
@@ -290,4 +317,5 @@ if __name__ == "__main__":
     port = int(os.getenv("PORT", 10000))
     threading.Thread(target=lambda: app.run(host="0.0.0.0", port=port), daemon=True).start()
     threading.Thread(target=keepalive, daemon=True).start()
+    threading.Thread(target=ouve, daemon=True).start()
     main()
