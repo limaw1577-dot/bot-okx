@@ -1,4 +1,4 @@
-# BOT PACIENTE V6 - LOTE, SEM 429
+# BOT PACIENTE V6 - LOTE, RODIZIO ANTI 429
 import time
 import os
 import requests
@@ -52,14 +52,15 @@ wins = 0
 losses = 0
 fechado = 0.0
 ultimo_resumo = 0
+rodizio = [0]
 trava_thread = threading.Lock()
 
 def get_json(url):
     try:
         r = requests.get(url, headers=HEAD, timeout=15)
         if r.status_code == 429:
-            print("429, esperando 30s")
-            time.sleep(30)
+            print("429, esperando 60s")
+            time.sleep(60)
             return None
         if r.status_code == 200:
             return r.json()
@@ -80,14 +81,14 @@ def fonte(caminho):
     return lista
 
 def candidatos_fonte():
-    lista = fonte("/token-profiles/latest/v1")
-    lista += fonte("/token-boosts/latest/v1")
-    lista += fonte("/token-boosts/top/v1")
-    unicos = []
-    for m in lista:
-        if m not in unicos:
-            unicos.append(m)
-    return unicos
+    fontes = [
+        "/token-profiles/latest/v1",
+        "/token-boosts/latest/v1",
+        "/token-boosts/top/v1",
+    ]
+    caminho = fontes[rodizio[0] % 3]
+    rodizio[0] += 1
+    return fonte(caminho)
 
 def pares_lote(mints):
     resultado = {}
