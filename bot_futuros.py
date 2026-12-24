@@ -1,4 +1,4 @@
-# BOT INDICE + FOREX V2 - SO GRAFICO
+# BOT INDICE + FOREX V2.1 - PARCELADO
 import time
 import os
 import requests
@@ -28,10 +28,12 @@ app = Flask(__name__)
 def home():
     return "BOT RODANDO"
 
-ENTRADA = 10.0
+BANCA = 60.0
+ENTRADA = 20.0
 MAX_POS = 3
-META_DIA = 30.0
-STOP_DIA = -20.0
+META_DIA = 60.0
+STOP_DIA = -40.0
+ESPERA_ENTRADA = 900
 LINHA = "━━━━━━━━━━━━━━"
 HEAD = {"User-Agent": "Mozilla/5.0"}
 
@@ -47,22 +49,38 @@ ATIVOS = [
 posicoes = {}
 trava = threading.Lock()
 stats = {}
+ultima_entrada = {}
 for modulo in ["INDICE", "FOREX"]:
     stats[modulo] = {"wins": 0, "losses": 0,
                      "fechado": 0.0, "pnl_dia": 0.0}
+    ultima_entrada[modulo] = 0
 dia_atual = ""
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
 
-def no_fluxo(modulo):
+def minutos_agora():
     a = agora_br()
-    if a.weekday() >= 5:
-        return False
-    m = a.hour * 60 + a.minute
+    return a.hour * 60 + a.minute
+
+def sessao_inicio(modulo):
+    m = minutos_agora()
     if modulo == "INDICE":
-        return (600 <= m <= 720) or (870 <= m <= 990)
-    return (240 <= m <= 480) or (570 <= m <= 780)
+        if 600 <= m <= 720:
+            return 600
+        if 870 <= m <= 990:
+            return 870
+        return None
+    if 240 <= m <= 480:
+        return 240
+    if 570 <= m <= 780:
+        return 570
+    return None
+
+def no_fluxo(modulo):
+    if agora_br().weekday() >= 5:
+        return False
+    return sessao_inicio(modulo) is not None
 
 def pos_modulo(modulo):
     total = 0
@@ -78,7 +96,7 @@ def rodape(modulo):
         acerto = "%.0f%%" % (s["wins"] / total * 100)
     else:
         acerto = "--"
-    txt = "Teste | Banca $%.0f" % (50 + s["fechado"])
+    txt = "Teste | Banca $%.0f" % (BANCA + s["fechado"])
     txt += " | Dia $%+.0f\n" % s["pnl_dia"]
     txt += "%dW x %dL | Acerto %s" % (s["wins"], s["losses"], acerto)
     txt += " | Posicoes %d/%d" % (pos_modulo(modulo), MAX_POS)
@@ -123,20 +141,32 @@ def fmt(v):
     return "%.4f" % v
 
 def analisar(ativo):
+    modulo = ativo["modulo"]
+    inicio = sessao_inicio(modulo)
+    if inicio is None:
+        return
+    if time.time() - ultima_entrada[modulo] < ESPERA_ENTRADA:
+        print(modulo, "esperando parcelar")
+        return
     cs = candles(ativo["simbolo"])
     if len(cs) < 30:
         return
     hoje = agora_br().date()
     do_dia = []
+    da_sessao = []
     dias = {}
     for c in cs:
-        dia = datetime.utcfromtimestamp(c["t"])
-        dia = (dia - timedelta(hours=3)).date()
+        momento = datetime.utcfromtimestamp(c["t"])
+        momento = momento - timedelta(hours=3)
+        dia = momento.date()
         dias.setdefault(dia, []).append(c)
         if dia == hoje:
             do_dia.append(c)
-    if len(do_dia) < 6:
-        print(ativo["nome"], "pouco candle hoje")
+            minutos = momento.hour * 60 + momento.minute
+            if minutos >= inicio:
+                da_sessao.append(c)
+    if len(do_dia) < 6 or len(da_sessao) < 7:
+        print(ativo["nome"], "sessao ainda formando")
         return
     preco = do_dia[-1]["close"]
     soma_pv = 0
@@ -166,8 +196,9 @@ def analisar(ativo):
     andou = max(c["high"] for c in do_dia)
     andou -= min(c["low"] for c in do_dia)
     adr_pct = andou / adr * 100 if adr else 100
-    max_1h = max(c["high"] for c in do_dia[:12])
-    min_1h = min(c["low"] for c in do_dia[:12])
+    abertura = da_sessao[:6]
+    max_ab = max(c["high"] for c in abertura)
+    min_ab = min(c["low"] for c in abertura)
     print(ativo["nome"], fmt(preco), "VWAP", fmt(vwap))
     print("  ADR andou %.0f%%" % adr_pct)
     if adr_pct > 95:
@@ -176,16 +207,16 @@ def analisar(ativo):
     direcao = None
     gatilho = ""
     if preco > vwap and ema9 > ema21:
-        if preco > max_1h:
+        if preco > max_ab:
             direcao = "COMPRA"
-            gatilho = "Rompeu o range da 1a hora"
+            gatilho = "Rompeu range da abertura"
         elif perto:
             direcao = "COMPRA"
             gatilho = "Repique na media de 9"
     if preco < vwap and ema9 < ema21:
-        if preco < min_1h:
+        if preco < min_ab:
             direcao = "VENDA"
-            gatilho = "Perdeu o range da 1a hora"
+            gatilho = "Perdeu range da abertura"
         elif perto:
             direcao = "VENDA"
             gatilho = "Repique na media de 9"
@@ -204,8 +235,6 @@ def analisar(ativo):
     if abs(ema9 - ema21) > atr * 0.2:
         estrelas += 1
         motivos.append("Tendencia nas medias")
-    if perto or preco > max_1h or preco < min_1h:
-        estrelas += 1
     estrelas = min(estrelas, 5)
     if estrelas < 3:
         print("  so", estrelas, "estrelas")
@@ -219,7 +248,13 @@ def entrar(ativo, direcao, preco, atr, motivos, estrelas):
     with trava:
         if nome in posicoes:
             return
+        if nome == "EUR/USD" and "GBP/USD" in posicoes:
+            return
+        if nome == "GBP/USD" and "EUR/USD" in posicoes:
+            return
         if pos_modulo(modulo) >= MAX_POS:
+            return
+        if time.time() - ultima_entrada[modulo] < ESPERA_ENTRADA:
             return
         if s["pnl_dia"] >= META_DIA:
             return
@@ -236,20 +271,17 @@ def entrar(ativo, direcao, preco, atr, motivos, estrelas):
                           "entrada": preco, "stop": stop,
                           "alvo": alvo, "dist_stop": dist_stop,
                           "t": time.time(), "lucro": 0.0}
-    if modulo == "FOREX":
-        selo = "FOREX"
-    else:
-        selo = "INDICE"
+        ultima_entrada[modulo] = time.time()
     if direcao == "COMPRA":
         msg = "🟢🟢🟢 COMPRA 🟢🟢🟢\n"
     else:
         msg = "🔴🔴🔴 VENDA 🔴🔴🔴\n"
-    msg += selo + " | " + nome + "\n"
+    msg += modulo + " | " + nome + "\n"
     msg += LINHA + "\n"
     msg += "Hora: " + agora_br().strftime("%H:%M") + "\n\n"
     msg += "Entrada: " + fmt(preco) + "\n"
-    msg += "Alvo:    " + fmt(alvo) + "  -> +$20\n"
-    msg += "Stop:    " + fmt(stop) + "  -> -$10\n\n"
+    msg += "Alvo:    " + fmt(alvo) + "  -> +$40\n"
+    msg += "Stop:    " + fmt(stop) + "  -> -$20\n\n"
     msg += "Por que?\n"
     for m in motivos:
         msg += "OK " + m + "\n"
@@ -320,14 +352,14 @@ def checar():
 
 def loop_bot():
     global dia_atual
-    msg = "BOT INDICE + FOREX LIGADO\n" + LINHA + "\n"
+    msg = "BOT INDICE + FOREX V2.1 LIGADO\n" + LINHA + "\n"
     msg += "Teste, sem dinheiro, so grafico\n"
-    msg += "INDICE: IBOVESPA, S&P500, DOLAR\n"
-    msg += "Fluxo 10h-12h e 14h30-16h30\n"
-    msg += "FOREX: OURO, EUR/USD, GBP/USD\n"
-    msg += "Fluxo 4h-8h e 9h30-13h\n"
-    msg += "Banca $50 cada | Entrada $10\n"
-    msg += "Meta +$30 | Stop do dia -$20"
+    msg += "Banca $60 cada | 3 entradas de $20\n"
+    msg += "Alvo +$40 | Stop -$20\n"
+    msg += "Meta do dia +$60 | Stop do dia -$40\n"
+    msg += "Uma entrada nova a cada 15min\n"
+    msg += "INDICE 10h-12h e 14h30-16h30\n"
+    msg += "FOREX 4h-8h e 9h30-13h"
     tg(msg)
     while True:
         try:
