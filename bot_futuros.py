@@ -1,4 +1,4 @@
-# BOT PACIENTE V4 - MEIO TERMO
+# BOT PACIENTE V6 - LOTE, SEM 429
 import time
 import os
 import requests
@@ -41,6 +41,7 @@ TRAVA_ATRAS = 20
 TEMPO_MAX = 180
 INTERVALO = 60
 RESUMO_CADA = 300
+CHECA_CADA = 15
 
 HEAD = {"User-Agent": "Mozilla/5.0"}
 LINHA = "━━━━━━━━━━━━━━"
@@ -51,10 +52,15 @@ wins = 0
 losses = 0
 fechado = 0.0
 ultimo_resumo = 0
+trava_thread = threading.Lock()
 
 def get_json(url):
     try:
         r = requests.get(url, headers=HEAD, timeout=15)
+        if r.status_code == 429:
+            print("429, esperando 30s")
+            time.sleep(30)
+            return None
         if r.status_code == 200:
             return r.json()
     except Exception as e:
@@ -83,21 +89,31 @@ def candidatos_fonte():
             unicos.append(m)
     return unicos
 
-def melhor_par(mint):
-    url = "https://api.dexscreener.com"
-    url += "/latest/dex/tokens/" + mint
-    d = get_json(url)
-    if not d or not d.get("pairs"):
-        return None
-    pares = []
-    for p in d["pairs"]:
-        if p.get("chainId") == "solana":
-            pares.append(p)
-    if not pares:
-        return None
-    def liq(p):
-        return (p.get("liquidity") or {}).get("usd") or 0
-    return max(pares, key=liq)
+def pares_lote(mints):
+    resultado = {}
+    for i in range(0, len(mints), 30):
+        lote = mints[i:i + 30]
+        url = "https://api.dexscreener.com"
+        url += "/tokens/v1/solana/"
+        url += ",".join(lote)
+        d = get_json(url)
+        if not d:
+            continue
+        for p in d:
+            base = p.get("baseToken") or {}
+            mint = base.get("address")
+            if not mint:
+                continue
+            liq = (p.get("liquidity") or {}).get("usd") or 0
+            atual = resultado.get(mint)
+            if atual is None:
+                resultado[mint] = p
+            else:
+                liq_atual = (atual.get("liquidity") or {})
+                liq_atual = liq_atual.get("usd") or 0
+                if liq > liq_atual:
+                    resultado[mint] = p
+    return resultado
 
 def num(v):
     try:
@@ -123,10 +139,7 @@ def rodape():
     txt += " | Acerto " + acerto_txt()
     return txt
 
-def analisar(mint):
-    p = melhor_par(mint)
-    if not p:
-        return
+def analisar(mint, p):
     criado = p.get("pairCreatedAt")
     if not criado:
         return
@@ -162,17 +175,20 @@ def analisar(mint):
         return
     if preco <= 0:
         return
-    if len(posicoes) >= MAX_GEMAS:
-        return
-    if livre() < ENTRADA:
-        return
-    posicoes[mint] = {
-        "nome": nome,
-        "entrada": preco,
-        "t": time.time(),
-        "topo": 0.0,
-        "var": 0.0,
-    }
+    with trava_thread:
+        if mint in posicoes:
+            return
+        if len(posicoes) >= MAX_GEMAS:
+            return
+        if livre() < ENTRADA:
+            return
+        posicoes[mint] = {
+            "nome": nome,
+            "entrada": preco,
+            "t": time.time(),
+            "topo": 0.0,
+            "var": 0.0,
+        }
     msg = "🎯 PACIENTE ENTROU - " + nome + "/SOL\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
@@ -192,10 +208,14 @@ def analisar(mint):
 
 def checar():
     global wins, losses, fechado
-    for mint in list(posicoes):
-        pos = posicoes[mint]
-        p = melhor_par(mint)
-        if not p:
+    mints = list(posicoes)
+    if not mints:
+        return
+    pares = pares_lote(mints)
+    for mint in mints:
+        pos = posicoes.get(mint)
+        p = pares.get(mint)
+        if not pos or not p:
             continue
         preco = num(p.get("priceUsd"))
         if preco <= 0:
@@ -215,15 +235,18 @@ def checar():
         if motivo is None and idade_pos >= TEMPO_MAX:
             motivo = "Tempo"
         if motivo:
-            lucro = ENTRADA * var / 100
-            fechado += lucro
-            if var > 0:
-                wins += 1
-            else:
-                losses += 1
-            nome = pos["nome"]
-            del posicoes[mint]
-            vistos[mint] = time.time() + 3600
+            with trava_thread:
+                if mint not in posicoes:
+                    continue
+                lucro = ENTRADA * var / 100
+                fechado += lucro
+                if var > 0:
+                    wins += 1
+                else:
+                    losses += 1
+                nome = pos["nome"]
+                del posicoes[mint]
+                vistos[mint] = time.time() + 3600
             msg = "🎯 PACIENTE SAIU - " + nome + "/SOL\n"
             msg += LINHA + "\n"
             msg += "🧪 Teste, sem dinheiro\n"
@@ -241,12 +264,20 @@ def checar():
             msg += rodape()
             tg(msg)
 
+def loop_posicoes():
+    while True:
+        try:
+            checar()
+        except Exception as e:
+            print("Erro posicoes:", e)
+        time.sleep(CHECA_CADA)
+
 def placar():
-    if not posicoes and wins + losses == 0:
+    if not posicoes:
         return
     msg = "🎯 PLACAR PACIENTE\n" + LINHA + "\n"
     aberto = 0.0
-    for pos in posicoes.values():
+    for pos in list(posicoes.values()):
         lucro = ENTRADA * pos["var"] / 100
         aberto += lucro
         msg += pos["nome"]
@@ -261,7 +292,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE V4 LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V6 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
@@ -269,7 +300,6 @@ def loop_bot():
     tg(msg)
     while True:
         try:
-            checar()
             agora = time.time()
             candidatos = []
             for m in candidatos_fonte():
@@ -277,12 +307,15 @@ def loop_bot():
                     continue
                 if vistos.get(m, 0) < agora - 300:
                     candidatos.append(m)
+            candidatos = candidatos[:60]
             print("candidatos:", len(candidatos))
             print("gemas:", len(posicoes))
-            for mint in candidatos[:40]:
+            pares = pares_lote(candidatos)
+            for mint in candidatos:
                 vistos[mint] = agora
-                analisar(mint)
-                time.sleep(1)
+                p = pares.get(mint)
+                if p:
+                    analisar(mint, p)
             if agora - ultimo_resumo >= RESUMO_CADA:
                 ultimo_resumo = agora
                 placar()
@@ -290,6 +323,7 @@ def loop_bot():
             print("Erro geral:", e)
         time.sleep(INTERVALO)
 
+threading.Thread(target=loop_posicoes, daemon=True).start()
 threading.Thread(target=loop_bot, daemon=True).start()
 
 if __name__ == "__main__":
