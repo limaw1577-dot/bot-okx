@@ -1,4 +1,4 @@
-# BOT INDICE + FOREX V2.3 - SINAL NO MODELO
+# BOT INDICE + FOREX V2.4 - BANCA DE TESTE 500
 import time
 import os
 import requests
@@ -28,11 +28,11 @@ app = Flask(__name__)
 def home():
     return "BOT RODANDO"
 
-BANCA = 60.0
+BANCA = 500.0
 ENTRADA = 20.0
 MAX_POS = 3
-META_DIA = 60.0
-STOP_DIA = -40.0
+META_DIA = 200.0
+STOP_DIA = -200.0
 ESPERA_ENTRADA = 900
 CASTIGO = 1800
 LINHA = "━━━━━━━━━━━━━━"
@@ -370,10 +370,10 @@ def checar():
 
 def loop_bot():
     global dia_atual
-    msg = "📈 BOT INDICE + FOREX V2.3 LIGADO\n"
+    msg = "📈 BOT INDICE + FOREX V2.4 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
-    msg += "💰 Banca $60 cada | 3 entradas de $20\n"
+    msg += "💰 Banca $500 cada | Entradas de $20\n"
     msg += "🎯 Alvo +$40 | 🔴 Stop -$20\n"
     msg += "🕙 INDICE 10h-12h e 14h30-16h30\n"
     msg += "🕙 FOREX 4h-8h e 9h30-13h"
