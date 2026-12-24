@@ -1,4 +1,4 @@
-# BOT PACIENTE V7 - FONTE GECKOTERMINAL
+# BOT PACIENTE V8 - FONTE JUPITER, SEM CHAVE
 import time
 import os
 import requests
@@ -47,8 +47,7 @@ CHECA_CADA = 20
 HEAD = {"User-Agent": "Mozilla/5.0"}
 HEAD["Accept"] = "application/json"
 LINHA = "━━━━━━━━━━━━━━"
-GT = "https://api.geckoterminal.com/api/v2"
-GT += "/networks/solana"
+JUP = "https://lite-api.jup.ag/tokens/v2"
 
 posicoes = {}
 vistos = {}
@@ -79,40 +78,32 @@ def num(v):
     except Exception:
         return 0.0
 
-def pools_fonte():
-    fontes = ["/trending_pools", "/new_pools"]
-    caminho = fontes[rodizio[0] % 2]
+def tokens_fonte():
+    fontes = [
+        "/toptraded/1h?limit=50",
+        "/toporganicscore/1h?limit=50",
+        "/recent",
+    ]
+    caminho = fontes[rodizio[0] % 3]
     rodizio[0] += 1
-    d = get_json(GT + caminho)
-    if not d:
+    d = get_json(JUP + caminho)
+    if not d or not isinstance(d, list):
         return []
-    return d.get("data", [])
+    return d
 
-def pools_lote(enderecos):
-    if not enderecos:
-        return {}
-    url = GT + "/pools/multi/"
-    url += ",".join(enderecos)
+def token_por_mint(mint):
+    url = JUP + "/search?query=" + mint
     d = get_json(url)
-    resultado = {}
-    if not d:
-        return resultado
-    for item in d.get("data", []):
-        attr = item.get("attributes", {})
-        resultado[attr.get("address")] = item
-    return resultado
+    if not d or not isinstance(d, list):
+        return None
+    for t in d:
+        if t.get("id") == mint:
+            return t
+    return None
 
-def dados_pool(item):
-    attr = item.get("attributes", {})
-    rel = item.get("relationships", {})
-    base = rel.get("base_token", {})
-    base = base.get("data", {})
-    mint = base.get("id", "")
-    if mint.startswith("solana_"):
-        mint = mint[7:]
-    nome = attr.get("name", "?")
-    nome = nome.split("/")[0].strip()
-    criado_txt = attr.get("pool_created_at", "")
+def dados_token(t):
+    pool = t.get("firstPool") or {}
+    criado_txt = pool.get("createdAt", "")
     idade = 9999
     try:
         criado = datetime.fromisoformat(
@@ -121,21 +112,19 @@ def dados_pool(item):
         idade = (agora - criado).total_seconds() / 60
     except Exception:
         pass
-    mud = attr.get("price_change_percentage", {})
-    tx = attr.get("transactions", {})
-    tx1h = tx.get("h1", {})
+    s1h = t.get("stats1h") or {}
+    s5m = t.get("stats5m") or {}
     return {
-        "mint": mint,
-        "pool": attr.get("address"),
-        "nome": nome,
+        "mint": t.get("id"),
+        "nome": t.get("symbol", "?"),
         "idade": idade,
-        "fdv": num(attr.get("fdv_usd")),
-        "liq": num(attr.get("reserve_in_usd")),
-        "preco": num(attr.get("base_token_price_usd")),
-        "var1h": num(mud.get("h1")),
-        "var5m": num(mud.get("m5")),
-        "compras": int(tx1h.get("buys") or 0),
-        "vendas": int(tx1h.get("sells") or 0),
+        "fdv": num(t.get("mcap")),
+        "liq": num(t.get("liquidity")),
+        "preco": num(t.get("usdPrice")),
+        "var1h": num(s1h.get("priceChange")),
+        "var5m": num(s5m.get("priceChange")),
+        "compras": int(s1h.get("numBuys") or 0),
+        "vendas": int(s1h.get("numSells") or 0),
     }
 
 def livre():
@@ -158,11 +147,11 @@ def rodape():
 
 def analisar(d):
     mint = d["mint"]
-    if not mint or not d["pool"]:
+    if not mint:
         return
     if d["idade"] <= 240 and d["fdv"] >= FDV_MIN:
         print(d["nome"], "%.0fmin" % d["idade"])
-        print("  FDV", int(d["fdv"]))
+        print("  MCAP", int(d["fdv"]))
         print(" ", d["compras"], "x", d["vendas"])
         print("  1h %+.0f%%" % d["var1h"])
         print("  5m %+.0f%%" % d["var5m"])
@@ -191,7 +180,6 @@ def analisar(d):
             return
         posicoes[mint] = {
             "nome": d["nome"],
-            "pool": d["pool"],
             "entrada": d["preco"],
             "t": time.time(),
             "topo": 0.0,
@@ -216,21 +204,14 @@ def analisar(d):
 
 def checar():
     global wins, losses, fechado
-    if not posicoes:
-        return
-    enderecos = []
-    for pos in list(posicoes.values()):
-        enderecos.append(pos["pool"])
-    pools = pools_lote(enderecos)
     for mint in list(posicoes):
         pos = posicoes.get(mint)
         if not pos:
             continue
-        item = pools.get(pos["pool"])
-        if not item:
+        t = token_por_mint(mint)
+        if not t:
             continue
-        d = dados_pool(item)
-        preco = d["preco"]
+        preco = num(t.get("usdPrice"))
         if preco <= 0:
             continue
         var = (preco / pos["entrada"] - 1) * 100
@@ -304,7 +285,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE V7 LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V8 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
@@ -313,11 +294,11 @@ def loop_bot():
     while True:
         try:
             agora = time.time()
-            itens = pools_fonte()
-            print("pools:", len(itens))
+            tokens = tokens_fonte()
+            print("tokens:", len(tokens))
             print("gemas:", len(posicoes))
-            for item in itens:
-                d = dados_pool(item)
+            for t in tokens:
+                d = dados_token(t)
                 mint = d["mint"]
                 if not mint:
                     continue
