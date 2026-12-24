@@ -1,4 +1,4 @@
-# BOT INDICE V1.2
+# BOT INDICE + FOREX V2 - SO GRAFICO
 import time
 import os
 import requests
@@ -26,60 +26,62 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "BOT INDICE RODANDO"
+    return "BOT RODANDO"
 
-BANCA = 50.0
 ENTRADA = 10.0
 MAX_POS = 3
 META_DIA = 30.0
 STOP_DIA = -20.0
 LINHA = "━━━━━━━━━━━━━━"
-ATIVOS = [
-    {"nome": "IBOVESPA", "simbolo": "^BVSP"},
-    {"nome": "S&P500", "simbolo": "ES=F"},
-    {"nome": "DOLAR", "simbolo": "BRL=X"},
-]
 HEAD = {"User-Agent": "Mozilla/5.0"}
+
+ATIVOS = [
+    {"nome": "IBOVESPA", "simbolo": "^BVSP", "modulo": "INDICE"},
+    {"nome": "S&P500", "simbolo": "ES=F", "modulo": "INDICE"},
+    {"nome": "DOLAR", "simbolo": "BRL=X", "modulo": "INDICE"},
+    {"nome": "OURO", "simbolo": "GC=F", "modulo": "FOREX"},
+    {"nome": "EUR/USD", "simbolo": "EURUSD=X", "modulo": "FOREX"},
+    {"nome": "GBP/USD", "simbolo": "GBPUSD=X", "modulo": "FOREX"},
+]
+
 posicoes = {}
-wins = 0
-losses = 0
-fechado = 0.0
-pnl_dia = 0.0
-dia_atual = ""
-vies = 0
-bloqueio_ate = 0
-vistas = set()
 trava = threading.Lock()
-RUINS = ["guerra", "ataque", "missil", "invasao",
-         "sancao", "tarifa", "crise", "war", "attack"]
-BOAS = ["cessar-fogo", "acordo", "corte de juros",
-        "ceasefire", "rate cut"]
-FEEDS = ["https://www.infomoney.com.br/feed/",
-         "https://g1.globo.com/rss/g1/economia/"]
+stats = {}
+for modulo in ["INDICE", "FOREX"]:
+    stats[modulo] = {"wins": 0, "losses": 0,
+                     "fechado": 0.0, "pnl_dia": 0.0}
+dia_atual = ""
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
 
-def no_fluxo():
+def no_fluxo(modulo):
     a = agora_br()
     if a.weekday() >= 5:
         return False
     m = a.hour * 60 + a.minute
-    return (600 <= m <= 720) or (870 <= m <= 990)
+    if modulo == "INDICE":
+        return (600 <= m <= 720) or (870 <= m <= 990)
+    return (240 <= m <= 480) or (570 <= m <= 780)
 
-def livre():
-    return BANCA + fechado - len(posicoes) * ENTRADA
+def pos_modulo(modulo):
+    total = 0
+    for pos in posicoes.values():
+        if pos["ativo"]["modulo"] == modulo:
+            total += 1
+    return total
 
-def rodape():
-    total = wins + losses
+def rodape(modulo):
+    s = stats[modulo]
+    total = s["wins"] + s["losses"]
     if total:
-        acerto = "%.0f%%" % (wins / total * 100)
+        acerto = "%.0f%%" % (s["wins"] / total * 100)
     else:
         acerto = "--"
-    txt = "🧪 Teste | Banca $%.0f" % (BANCA + fechado)
-    txt += " | Dia $%+.0f\n" % pnl_dia
-    txt += "⚽ %dW x %dL | Acerto %s" % (wins, losses, acerto)
-    txt += " | Posicoes %d/%d" % (len(posicoes), MAX_POS)
+    txt = "Teste | Banca $%.0f" % (50 + s["fechado"])
+    txt += " | Dia $%+.0f\n" % s["pnl_dia"]
+    txt += "%dW x %dL | Acerto %s" % (s["wins"], s["losses"], acerto)
+    txt += " | Posicoes %d/%d" % (pos_modulo(modulo), MAX_POS)
     return txt
 
 def candles(simbolo):
@@ -116,7 +118,9 @@ def ema(valores, periodo):
 def fmt(v):
     if v >= 1000:
         return format(int(round(v)), ",").replace(",", ".")
-    return "%.2f" % v
+    if v >= 10:
+        return "%.2f" % v
+    return "%.4f" % v
 
 def analisar(ativo):
     cs = candles(ativo["simbolo"])
@@ -166,32 +170,26 @@ def analisar(ativo):
     min_1h = min(c["low"] for c in do_dia[:12])
     print(ativo["nome"], fmt(preco), "VWAP", fmt(vwap))
     print("  ADR andou %.0f%%" % adr_pct)
-    if adr_pct > 90:
+    if adr_pct > 95:
         return
-    perto = abs(preco - ema9) < atr * 0.6
+    perto = abs(preco - ema9) < atr * 0.8
     direcao = None
     gatilho = ""
     if preco > vwap and ema9 > ema21:
         if preco > max_1h:
             direcao = "COMPRA"
             gatilho = "Rompeu o range da 1a hora"
-        elif perto and preco > ema21:
+        elif perto:
             direcao = "COMPRA"
             gatilho = "Repique na media de 9"
     if preco < vwap and ema9 < ema21:
         if preco < min_1h:
             direcao = "VENDA"
             gatilho = "Perdeu o range da 1a hora"
-        elif perto and preco < ema21:
+        elif perto:
             direcao = "VENDA"
             gatilho = "Repique na media de 9"
     if not direcao:
-        return
-    if vies < 0 and direcao == "COMPRA":
-        return
-    if vies > 0 and direcao == "VENDA":
-        return
-    if time.time() < bloqueio_ate and direcao == "COMPRA":
         return
     estrelas = 2
     motivos = []
@@ -200,34 +198,32 @@ def analisar(ativo):
     else:
         motivos.append("Abaixo da VWAP")
     motivos.append(gatilho)
-    if adr_pct < 60:
+    if adr_pct < 70:
         estrelas += 1
         motivos.append("ADR com espaco: andou %.0f%%" % adr_pct)
-    favor = direcao == "COMPRA" and vies > 0
-    favor = favor or (direcao == "VENDA" and vies < 0)
-    if favor:
+    if abs(ema9 - ema21) > atr * 0.2:
         estrelas += 1
-        motivos.append("Noticia a favor")
-    elif vies == 0:
+        motivos.append("Tendencia nas medias")
+    if perto or preco > max_1h or preco < min_1h:
         estrelas += 1
-        motivos.append("Noticia: clima neutro")
-    if abs(ema9 - ema21) > atr * 0.3:
-        estrelas += 1
-        motivos.append("Tendencia forte nas medias")
     estrelas = min(estrelas, 5)
-    if estrelas < 4:
+    if estrelas < 3:
         print("  so", estrelas, "estrelas")
         return
     entrar(ativo, direcao, preco, atr, motivos, estrelas)
 
 def entrar(ativo, direcao, preco, atr, motivos, estrelas):
     nome = ativo["nome"]
+    modulo = ativo["modulo"]
+    s = stats[modulo]
     with trava:
-        if nome in posicoes or len(posicoes) >= MAX_POS:
+        if nome in posicoes:
             return
-        if livre() < ENTRADA:
+        if pos_modulo(modulo) >= MAX_POS:
             return
-        if pnl_dia >= META_DIA or pnl_dia <= STOP_DIA:
+        if s["pnl_dia"] >= META_DIA:
+            return
+        if s["pnl_dia"] <= STOP_DIA:
             return
         dist_stop = atr * 1.5
         if direcao == "COMPRA":
@@ -240,25 +236,29 @@ def entrar(ativo, direcao, preco, atr, motivos, estrelas):
                           "entrada": preco, "stop": stop,
                           "alvo": alvo, "dist_stop": dist_stop,
                           "t": time.time(), "lucro": 0.0}
-    if direcao == "COMPRA":
-        msg = "🟢🟢🟢 COMPRA 🟢🟢🟢\n📈 " + nome + "\n"
+    if modulo == "FOREX":
+        selo = "FOREX"
     else:
-        msg = "🔴🔴🔴 VENDA 🔴🔴🔴\n📉 " + nome + "\n"
+        selo = "INDICE"
+    if direcao == "COMPRA":
+        msg = "🟢🟢🟢 COMPRA 🟢🟢🟢\n"
+    else:
+        msg = "🔴🔴🔴 VENDA 🔴🔴🔴\n"
+    msg += selo + " | " + nome + "\n"
     msg += LINHA + "\n"
-    msg += "🕙 " + agora_br().strftime("%H:%M") + "\n\n"
-    msg += "💵 Entrada: " + fmt(preco) + "\n"
-    msg += "🎯 Alvo:    " + fmt(alvo) + "  ➜ +$20\n"
-    msg += "🔴 Stop:    " + fmt(stop) + "  ➜ -$10\n\n"
-    msg += "📊 Por que?\n"
+    msg += "Hora: " + agora_br().strftime("%H:%M") + "\n\n"
+    msg += "Entrada: " + fmt(preco) + "\n"
+    msg += "Alvo:    " + fmt(alvo) + "  -> +$20\n"
+    msg += "Stop:    " + fmt(stop) + "  -> -$10\n\n"
+    msg += "Por que?\n"
     for m in motivos:
-        msg += "✅ " + m + "\n"
-    msg += "\n⭐ Confianca: " + "⭐" * estrelas
+        msg += "OK " + m + "\n"
+    msg += "\nConfianca: " + "*" * estrelas
     msg += " %d de 5\n" % estrelas
-    msg += LINHA + "\n" + rodape()
+    msg += LINHA + "\n" + rodape(modulo)
     tg(msg)
 
 def checar():
-    global wins, losses, fechado, pnl_dia
     for nome in list(posicoes):
         pos = posicoes.get(nome)
         if not pos:
@@ -284,90 +284,63 @@ def checar():
                 motivo = "ALVO BATIDO"
             elif preco >= pos["stop"]:
                 motivo = "STOP"
-        if motivo is None and not no_fluxo():
-            motivo = "FIM DO FLUXO"
+        if motivo is None:
+            if not no_fluxo(pos["ativo"]["modulo"]):
+                motivo = "FIM DO FLUXO"
         if motivo:
+            modulo = pos["ativo"]["modulo"]
+            s = stats[modulo]
             duracao = int((time.time() - pos["t"]) / 60)
+            pct = andou / pos["entrada"] * 100
             with trava:
                 if nome not in posicoes:
                     continue
-                fechado += lucro
-                pnl_dia += lucro
+                s["fechado"] += lucro
+                s["pnl_dia"] += lucro
                 if lucro > 0:
-                    wins += 1
+                    s["wins"] += 1
                 else:
-                    losses += 1
+                    s["losses"] += 1
                 del posicoes[nome]
-            msg = "🏁 FECHOU - " + nome + "\n" + LINHA + "\n"
+            msg = "FECHOU - " + modulo + " | " + nome + "\n"
+            msg += LINHA + "\n"
             if lucro >= 0:
-                msg += "✅ " + motivo + "  $%+.2f\n" % lucro
+                msg += "GANHO " + motivo
             else:
-                msg += "❌ " + motivo + "  $%+.2f\n" % lucro
-            msg += fmt(pos["entrada"]) + " ➜ " + fmt(preco) + "\n"
-            msg += "⏱️ Durou %d minutos\n\n" % duracao
-            if pnl_dia >= META_DIA:
-                msg += "🎉 META DO DIA BATIDA\n"
-            if pnl_dia <= STOP_DIA:
-                msg += "⛔ STOP DO DIA\n"
-            msg += rodape()
+                msg += "PERDA " + motivo
+            msg += "  $%+.2f (%+.2f%%)\n" % (lucro, pct)
+            msg += fmt(pos["entrada"]) + " -> " + fmt(preco)
+            msg += "\nDurou %d minutos\n\n" % duracao
+            if s["pnl_dia"] >= META_DIA:
+                msg += "META DO DIA BATIDA\n"
+            if s["pnl_dia"] <= STOP_DIA:
+                msg += "STOP DO DIA\n"
+            msg += rodape(modulo)
             tg(msg)
 
-def noticias():
-    global vies, bloqueio_ate
-    for feed in FEEDS:
-        try:
-            r = requests.get(feed, headers=HEAD, timeout=15)
-            titulos = r.text.lower().split("<title>")[1:15]
-            for titulo in titulos:
-                titulo = titulo.split("</title>")[0]
-                titulo = titulo.replace("<![cdata[", "")
-                titulo = titulo.replace("]]>", "").strip()
-                if not titulo or titulo in vistas:
-                    continue
-                vistas.add(titulo)
-                if any(p in titulo for p in RUINS):
-                    vies = -1
-                    bloqueio_ate = time.time() + 3600
-                    msg = "📰 SENTINELA - NOTICIA PESADA\n"
-                    msg += LINHA + "\n🔴 RISK-OFF: "
-                    msg += titulo[:150] + "\n"
-                    msg += "⛔ Compras bloqueadas 60min"
-                    tg(msg)
-                elif any(p in titulo for p in BOAS):
-                    vies = 1
-                    msg = "📰 SENTINELA - NOTICIA BOA\n"
-                    msg += LINHA + "\n🟢 RISK-ON: "
-                    msg += titulo[:150]
-                    tg(msg)
-        except Exception as e:
-            print("Erro feed:", e)
-
 def loop_bot():
-    global pnl_dia, dia_atual, vies
-    msg = "📈 BOT INDICE LIGADO\n" + LINHA + "\n"
-    msg += "🧪 Teste, sem dinheiro\n"
-    msg += "💰 Banca $50 | Entrada $10 | Ate 3 posicoes\n"
-    msg += "🎯 Meta +$30 | Stop do dia -$20\n"
-    msg += "🕙 Fluxo: 10h-12h e 14h30-16h30\n"
-    msg += "👀 IBOVESPA, S&P500, DOLAR\n\n" + rodape()
+    global dia_atual
+    msg = "BOT INDICE + FOREX LIGADO\n" + LINHA + "\n"
+    msg += "Teste, sem dinheiro, so grafico\n"
+    msg += "INDICE: IBOVESPA, S&P500, DOLAR\n"
+    msg += "Fluxo 10h-12h e 14h30-16h30\n"
+    msg += "FOREX: OURO, EUR/USD, GBP/USD\n"
+    msg += "Fluxo 4h-8h e 9h30-13h\n"
+    msg += "Banca $50 cada | Entrada $10\n"
+    msg += "Meta +$30 | Stop do dia -$20"
     tg(msg)
-    ultima_noticia = 0
     while True:
         try:
             hoje = agora_br().strftime("%Y-%m-%d")
             if hoje != dia_atual:
                 dia_atual = hoje
-                pnl_dia = 0.0
-                vies = 0
-            if time.time() - ultima_noticia > 300:
-                ultima_noticia = time.time()
-                noticias()
+                for s in stats.values():
+                    s["pnl_dia"] = 0.0
             checar()
-            if no_fluxo():
-                for ativo in ATIVOS:
+            for ativo in ATIVOS:
+                if no_fluxo(ativo["modulo"]):
                     analisar(ativo)
-            else:
-                print("Fora do fluxo", agora_br().strftime("%H:%M"))
+            print("ciclo", agora_br().strftime("%H:%M"))
         except Exception as e:
             print("Erro geral:", e)
         time.sleep(60)
