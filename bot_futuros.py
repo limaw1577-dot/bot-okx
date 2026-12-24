@@ -1,4 +1,4 @@
-# BOT PACIENTE V8.2 - JUPITER CORRIGIDO
+# BOT PACIENTE V9.1 - COLHEITA FILTRO SOLTO
 import time
 import os
 import requests
@@ -34,15 +34,15 @@ def home():
 BANCA = 30.0
 ENTRADA = 5.0
 MAX_GEMAS = 6
-FDV_MIN = 15000
-FDV_MAX = 800000
-STOP = -25
-TRAVA_LIGA = 30
-TRAVA_ATRAS = 20
-TEMPO_MAX = 180
+FDV_MIN = 5000
+FDV_MAX = 2000000
+STOP = -15
+TRAVA_LIGA = 15
+TRAVA_ATRAS = 33
+TEMPO_MAX = 90
 INTERVALO = 120
 RESUMO_CADA = 300
-CHECA_CADA = 45
+CHECA_CADA = 30
 
 HEAD = {"User-Agent": "Mozilla/5.0"}
 HEAD["Accept"] = "application/json"
@@ -51,6 +51,7 @@ JUP = "https://lite-api.jup.ag/tokens/v2"
 
 posicoes = {}
 vistos = {}
+motivos = {}
 wins = 0
 losses = 0
 fechado = 0.0
@@ -85,8 +86,9 @@ def tokens_fonte():
     fontes = [
         "/recent",
         "/toporganicscore/1h?limit=50",
+        "/toptraded/1h?limit=50",
     ]
-    caminho = fontes[rodizio[0] % 2]
+    caminho = fontes[rodizio[0] % 3]
     rodizio[0] += 1
     d = get_json(JUP + caminho)
     if not d or not isinstance(d, list):
@@ -147,42 +149,53 @@ def rodape():
     txt += " | Acerto " + acerto_txt()
     return txt
 
+def rejeita(motivo):
+    motivos[motivo] = motivos.get(motivo, 0) + 1
+
 def analisar(d):
     mint = d["mint"]
     if not mint:
         return
-    if d["idade"] <= 240 and d["fdv"] >= FDV_MIN:
-        print(d["nome"], "%.0fmin" % d["idade"])
-        print("  MCAP", int(d["fdv"]))
-        print(" ", d["compras"], "x", d["vendas"])
-        print("  1h %+.0f%%" % d["var1h"])
-        print("  5m %+.0f%%" % d["var5m"])
-    if d["idade"] < 10 or d["idade"] > 240:
+    if d["idade"] < 3 or d["idade"] > 720:
+        rejeita("idade")
         return
     if d["fdv"] < FDV_MIN or d["fdv"] > FDV_MAX:
+        rejeita("mcap")
         return
-    if d["liq"] < d["fdv"] * 0.05:
+    print(d["nome"], "%.0fmin" % d["idade"])
+    print("  MCAP", int(d["fdv"]))
+    print(" ", d["compras"], "x", d["vendas"])
+    print("  1h %+.0f%%" % d["var1h"])
+    print("  5m %+.0f%%" % d["var5m"])
+    if d["liq"] < d["fdv"] * 0.03:
+        rejeita("liquidez")
         return
-    if d["idade"] < 60:
-        if d["var1h"] > 3000:
-            return
-    else:
-        if d["var1h"] <= 0 or d["var1h"] > 100:
-            return
-    if d["var5m"] < -2 or d["var5m"] > 30:
+    if d["var1h"] > 10000:
+        rejeita("1h explodiu")
+        return
+    if d["var5m"] < -10:
+        rejeita("5m caindo")
+        return
+    if d["var5m"] > 50:
+        rejeita("5m explodiu")
         return
     if d["vendas"] == 0:
+        rejeita("sem venda")
         return
-    if d["compras"] < d["vendas"] * 1.2:
+    if d["compras"] < d["vendas"] * 0.9:
+        rejeita("venda ganha")
         return
     if d["preco"] <= 0:
+        rejeita("sem preco")
         return
     with trava_thread:
         if mint in posicoes:
             return
         if len(posicoes) >= MAX_GEMAS:
+            rejeita("cheio")
             return
         if livre() < ENTRADA:
+            rejeita("sem banca")
             return
         posicoes[mint] = {
             "nome": d["nome"],
@@ -191,13 +204,13 @@ def analisar(d):
             "topo": 0.0,
             "var": 0.0,
         }
-    msg = "🎯 PACIENTE ENTROU - " + d["nome"] + "/SOL\n"
+    msg = "🎯 COLHEITA ENTROU - " + d["nome"] + "/SOL\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "👶 Idade: %.0fmin\n" % d["idade"]
     msg += "💰 Market cap entrada: $%s" % format(int(d["fdv"]), ",")
     msg += " | Margem $%.1f\n" % ENTRADA
-    msg += "🚀 Sem teto: +%d%% trava," % TRAVA_LIGA
+    msg += "🌾 Colhe nos +%d%%," % TRAVA_LIGA
     msg += " persegue topo %d%% atras\n" % TRAVA_ATRAS
     msg += "🔴 Stop %d%%\n" % STOP
     msg += "📄 CA: " + mint + "\n"
@@ -229,8 +242,9 @@ def checar():
         if var <= STOP:
             motivo = "Stop"
         elif pos["topo"] >= TRAVA_LIGA:
-            if var <= pos["topo"] * 0.8:
-                motivo = "Trava"
+            limite = pos["topo"] * (1 - TRAVA_ATRAS / 100)
+            if var <= limite:
+                motivo = "Colheita"
         if motivo is None and idade_pos >= TEMPO_MAX:
             motivo = "Tempo"
         if motivo:
@@ -246,7 +260,7 @@ def checar():
                 nome = pos["nome"]
                 del posicoes[mint]
                 vistos[mint] = time.time() + 3600
-            msg = "🎯 PACIENTE SAIU - " + nome + "/SOL\n"
+            msg = "🎯 COLHEITA SAIU - " + nome + "/SOL\n"
             msg += LINHA + "\n"
             msg += "🧪 Teste, sem dinheiro\n"
             if lucro >= 0:
@@ -274,7 +288,7 @@ def loop_posicoes():
 def placar():
     if not posicoes:
         return
-    msg = "🎯 PLACAR PACIENTE\n" + LINHA + "\n"
+    msg = "🎯 PLACAR COLHEITA\n" + LINHA + "\n"
     aberto = 0.0
     for pos in list(posicoes.values()):
         lucro = ENTRADA * pos["var"] / 100
@@ -290,9 +304,10 @@ def placar():
     tg(msg)
 
 def loop_bot():
-    global ultimo_resumo
-    msg = "🎯 PACIENTE V8.2 LIGADO\n" + LINHA + "\n"
+    global ultimo_resumo, motivos
+    msg = "🎯 COLHEITA V9.1 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
+    msg += "🌾 Trava +%d%% | Stop %d%%\n" % (TRAVA_LIGA, STOP)
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
     msg += rodape()
@@ -301,6 +316,7 @@ def loop_bot():
         try:
             agora = time.time()
             tokens = tokens_fonte()
+            motivos = {}
             print("tokens:", len(tokens))
             print("gemas:", len(posicoes))
             for t in tokens:
@@ -312,8 +328,9 @@ def loop_bot():
                     continue
                 if vistos.get(mint, 0) > agora:
                     continue
-                vistos[mint] = agora + 300
+                vistos[mint] = agora + 120
                 analisar(d)
+            print("rejeicoes:", motivos)
             if agora - ultimo_resumo >= RESUMO_CADA:
                 ultimo_resumo = agora
                 placar()
