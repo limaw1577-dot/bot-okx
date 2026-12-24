@@ -1,4 +1,4 @@
-# BOT PACIENTE V2 - FILTRO APERTADO - SEM PREVIA
+# BOT PACIENTE V4 - MEIO TERMO
 import time
 import os
 import requests
@@ -61,9 +61,8 @@ def get_json(url):
         print("Erro http:", e)
     return None
 
-def perfis():
-    url = "https://api.dexscreener.com"
-    url += "/token-profiles/latest/v1"
+def fonte(caminho):
+    url = "https://api.dexscreener.com" + caminho
     d = get_json(url)
     if not d:
         return []
@@ -73,6 +72,16 @@ def perfis():
             if x.get("tokenAddress"):
                 lista.append(x["tokenAddress"])
     return lista
+
+def candidatos_fonte():
+    lista = fonte("/token-profiles/latest/v1")
+    lista += fonte("/token-boosts/latest/v1")
+    lista += fonte("/token-boosts/top/v1")
+    unicos = []
+    for m in lista:
+        if m not in unicos:
+            unicos.append(m)
+    return unicos
 
 def melhor_par(mint):
     url = "https://api.dexscreener.com"
@@ -133,22 +142,23 @@ def analisar(mint):
     var1h = num(mud.get("h1"))
     var5m = num(mud.get("m5"))
     preco = num(p.get("priceUsd"))
-    print(nome, "%.0fmin" % idade, "FDV", int(fdv))
-    print(" ", compras, "x", vendas)
-    print("  1h %+.0f%% 5m %+.0f%%" % (var1h, var5m))
-    if idade < 20 or idade > 180:
+    if idade <= 240 and fdv >= FDV_MIN:
+        print(nome, "%.0fmin" % idade, "FDV", int(fdv))
+        print(" ", compras, "x", vendas)
+        print("  1h %+.0f%% 5m %+.0f%%" % (var1h, var5m))
+    if idade < 10 or idade > 240:
         return
     if fdv < FDV_MIN or fdv > FDV_MAX:
         return
-    if liq < fdv * 0.10:
+    if liq < fdv * 0.05:
         return
-    if var1h < 10 or var1h > 80:
+    if var1h <= 0 or var1h > 100:
         return
-    if var5m <= 0:
+    if var5m < -2:
         return
     if vendas == 0:
         return
-    if compras < vendas * 1.5:
+    if compras < vendas * 1.2:
         return
     if preco <= 0:
         return
@@ -251,7 +261,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE V2 LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V4 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
@@ -262,14 +272,14 @@ def loop_bot():
             checar()
             agora = time.time()
             candidatos = []
-            for m in perfis():
+            for m in candidatos_fonte():
                 if m in posicoes:
                     continue
                 if vistos.get(m, 0) < agora - 300:
                     candidatos.append(m)
-            print("perfis novos:", len(candidatos))
+            print("candidatos:", len(candidatos))
             print("gemas:", len(posicoes))
-            for mint in candidatos[:25]:
+            for mint in candidatos[:40]:
                 vistos[mint] = agora
                 analisar(mint)
                 time.sleep(1)
