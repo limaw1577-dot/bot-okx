@@ -1,4 +1,4 @@
-# BOT INDICE V1 - CONSISTENCIA
+# BOT INDICE V1.1 - CONSISTENCIA
 import time
 import os
 import requests
@@ -18,9 +18,7 @@ def tg(msg):
         url += TOKEN + "/sendMessage"
         dados = {"chat_id": CHAT, "text": msg}
         dados["disable_web_page_preview"] = True
-        dados["link_preview_options"] = {
-            "is_disabled": True
-        }
+        dados["link_preview_options"] = {"is_disabled": True}
         requests.post(url, json=dados, timeout=10)
     except Exception as e:
         print("Erro Telegram:", e)
@@ -79,7 +77,9 @@ def horario_fluxo():
     if agora.weekday() >= 5:
         return False
     m = agora.hour * 60 + agora.minute
-    return (600 <= m <= 720) or (870 <= m <= 990)
+    manha = 600 <= m <= 720
+    tarde = 870 <= m <= 990
+    return manha or tarde
 
 def nome_fluxo():
     if agora_br().hour < 13:
@@ -98,7 +98,8 @@ def acerto_txt():
 def rodape():
     txt = "🧪 Teste | Banca $%.0f" % (BANCA + fechado)
     txt += " | Dia $%+.0f\n" % pnl_dia
-    txt += "⚽ %dW x %dL | Acerto %s" % (wins, losses, acerto_txt())
+    txt += "⚽ %dW x %dL" % (wins, losses)
+    txt += " | Acerto " + acerto_txt()
     txt += " | Posicoes %d/%d" % (len(posicoes), MAX_POS)
     return txt
 
@@ -139,7 +140,8 @@ def ema(valores, periodo):
 
 def fmt(v):
     if v >= 1000:
-        return format(int(round(v)), ",").replace(",", ".")
+        txt = format(int(round(v)), ",")
+        return txt.replace(",", ".")
     return "%.2f" % v
 
 def analisar_ativo(ativo):
@@ -152,7 +154,9 @@ def analisar_ativo(ativo):
     for c in cs:
         dia = datetime.utcfromtimestamp(c["t"])
         dia = (dia - timedelta(hours=3)).date()
-        dias.setdefault(dia, []).append(c)
+        if dia not in dias:
+            dias[dia] = []
+        dias[dia].append(c)
         if dia == hoje:
             do_dia.append(c)
     if len(do_dia) < 6:
@@ -174,13 +178,4 @@ def analisar_ativo(ativo):
         tr = cs[i]["high"] - cs[i]["low"]
         tr = max(tr, abs(cs[i]["high"] - cs[i-1]["close"]))
         tr = max(tr, abs(cs[i]["low"] - cs[i-1]["close"]))
-        trs.append(tr)
-    atr = sum(trs[-14:]) / min(14, len(trs))
-    ranges = []
-    for dia, lista in dias.items():
-        if dia == hoje or len(lista) < 10:
-            continue
-        ranges.append(max(c["high"] for c in lista)
-                      - min(c["low"] for c in lista))
-    adr = sum(ranges) / len(ranges) if ranges else atr * 20
-    andou = (max(c["high"] for c in
+        trs
