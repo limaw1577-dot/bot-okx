@@ -1,8 +1,9 @@
-# BOT PACIENTE V6 - LOTE, RODIZIO ANTI 429
+# BOT PACIENTE V7 - FONTE GECKOTERMINAL
 import time
 import os
 import requests
 import threading
+from datetime import datetime, timezone
 from flask import Flask
 
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
@@ -39,12 +40,15 @@ STOP = -25
 TRAVA_LIGA = 30
 TRAVA_ATRAS = 20
 TEMPO_MAX = 180
-INTERVALO = 60
+INTERVALO = 90
 RESUMO_CADA = 300
-CHECA_CADA = 15
+CHECA_CADA = 20
 
 HEAD = {"User-Agent": "Mozilla/5.0"}
+HEAD["Accept"] = "application/json"
 LINHA = "━━━━━━━━━━━━━━"
+GT = "https://api.geckoterminal.com/api/v2"
+GT += "/networks/solana"
 
 posicoes = {}
 vistos = {}
@@ -64,63 +68,75 @@ def get_json(url):
             return None
         if r.status_code == 200:
             return r.json()
+        print("http", r.status_code)
     except Exception as e:
         print("Erro http:", e)
     return None
-
-def fonte(caminho):
-    url = "https://api.dexscreener.com" + caminho
-    d = get_json(url)
-    if not d:
-        return []
-    lista = []
-    for x in d:
-        if x.get("chainId") == "solana":
-            if x.get("tokenAddress"):
-                lista.append(x["tokenAddress"])
-    return lista
-
-def candidatos_fonte():
-    fontes = [
-        "/token-profiles/latest/v1",
-        "/token-boosts/latest/v1",
-        "/token-boosts/top/v1",
-    ]
-    caminho = fontes[rodizio[0] % 3]
-    rodizio[0] += 1
-    return fonte(caminho)
-
-def pares_lote(mints):
-    resultado = {}
-    for i in range(0, len(mints), 30):
-        lote = mints[i:i + 30]
-        url = "https://api.dexscreener.com"
-        url += "/tokens/v1/solana/"
-        url += ",".join(lote)
-        d = get_json(url)
-        if not d:
-            continue
-        for p in d:
-            base = p.get("baseToken") or {}
-            mint = base.get("address")
-            if not mint:
-                continue
-            liq = (p.get("liquidity") or {}).get("usd") or 0
-            atual = resultado.get(mint)
-            if atual is None:
-                resultado[mint] = p
-            else:
-                liq_atual = (atual.get("liquidity") or {})
-                liq_atual = liq_atual.get("usd") or 0
-                if liq > liq_atual:
-                    resultado[mint] = p
-    return resultado
 
 def num(v):
     try:
         return float(v or 0)
     except Exception:
         return 0.0
+
+def pools_fonte():
+    fontes = ["/trending_pools", "/new_pools"]
+    caminho = fontes[rodizio[0] % 2]
+    rodizio[0] += 1
+    d = get_json(GT + caminho)
+    if not d:
+        return []
+    return d.get("data", [])
+
+def pools_lote(enderecos):
+    if not enderecos:
+        return {}
+    url = GT + "/pools/multi/"
+    url += ",".join(enderecos)
+    d = get_json(url)
+    resultado = {}
+    if not d:
+        return resultado
+    for item in d.get("data", []):
+        attr = item.get("attributes", {})
+        resultado[attr.get("address")] = item
+    return resultado
+
+def dados_pool(item):
+    attr = item.get("attributes", {})
+    rel = item.get("relationships", {})
+    base = rel.get("base_token", {})
+    base = base.get("data", {})
+    mint = base.get("id", "")
+    if mint.startswith("solana_"):
+        mint = mint[7:]
+    nome = attr.get("name", "?")
+    nome = nome.split("/")[0].strip()
+    criado_txt = attr.get("pool_created_at", "")
+    idade = 9999
+    try:
+        criado = datetime.fromisoformat(
+            criado_txt.replace("Z", "+00:00"))
+        agora = datetime.now(timezone.utc)
+        idade = (agora - criado).total_seconds() / 60
+    except Exception:
+        pass
+    mud = attr.get("price_change_percentage", {})
+    tx = attr.get("transactions", {})
+    tx1h = tx.get("h1", {})
+    return {
+        "mint": mint,
+        "pool": attr.get("address"),
+        "nome": nome,
+        "idade": idade,
+        "fdv": num(attr.get("fdv_usd")),
+        "liq": num(attr.get("reserve_in_usd")),
+        "preco": num(attr.get("base_token_price_usd")),
+        "var1h": num(mud.get("h1")),
+        "var5m": num(mud.get("m5")),
+        "compras": int(tx1h.get("buys") or 0),
+        "vendas": int(tx1h.get("sells") or 0),
+    }
 
 def livre():
     usado = len(posicoes) * ENTRADA
@@ -140,41 +156,31 @@ def rodape():
     txt += " | Acerto " + acerto_txt()
     return txt
 
-def analisar(mint, p):
-    criado = p.get("pairCreatedAt")
-    if not criado:
+def analisar(d):
+    mint = d["mint"]
+    if not mint or not d["pool"]:
         return
-    idade = (time.time() * 1000 - criado) / 60000
-    base = p.get("baseToken") or {}
-    nome = base.get("symbol", "?")
-    fdv = num(p.get("fdv"))
-    liq = num((p.get("liquidity") or {}).get("usd"))
-    tx = (p.get("txns") or {}).get("h1") or {}
-    compras = int(tx.get("buys") or 0)
-    vendas = int(tx.get("sells") or 0)
-    mud = p.get("priceChange") or {}
-    var1h = num(mud.get("h1"))
-    var5m = num(mud.get("m5"))
-    preco = num(p.get("priceUsd"))
-    if idade <= 240 and fdv >= FDV_MIN:
-        print(nome, "%.0fmin" % idade, "FDV", int(fdv))
-        print(" ", compras, "x", vendas)
-        print("  1h %+.0f%% 5m %+.0f%%" % (var1h, var5m))
-    if idade < 10 or idade > 240:
+    if d["idade"] <= 240 and d["fdv"] >= FDV_MIN:
+        print(d["nome"], "%.0fmin" % d["idade"])
+        print("  FDV", int(d["fdv"]))
+        print(" ", d["compras"], "x", d["vendas"])
+        print("  1h %+.0f%%" % d["var1h"])
+        print("  5m %+.0f%%" % d["var5m"])
+    if d["idade"] < 10 or d["idade"] > 240:
         return
-    if fdv < FDV_MIN or fdv > FDV_MAX:
+    if d["fdv"] < FDV_MIN or d["fdv"] > FDV_MAX:
         return
-    if liq < fdv * 0.05:
+    if d["liq"] < d["fdv"] * 0.05:
         return
-    if var1h <= 0 or var1h > 100:
+    if d["var1h"] <= 0 or d["var1h"] > 100:
         return
-    if var5m < -2:
+    if d["var5m"] < -2:
         return
-    if vendas == 0:
+    if d["vendas"] == 0:
         return
-    if compras < vendas * 1.2:
+    if d["compras"] < d["vendas"] * 1.2:
         return
-    if preco <= 0:
+    if d["preco"] <= 0:
         return
     with trava_thread:
         if mint in posicoes:
@@ -184,17 +190,18 @@ def analisar(mint, p):
         if livre() < ENTRADA:
             return
         posicoes[mint] = {
-            "nome": nome,
-            "entrada": preco,
+            "nome": d["nome"],
+            "pool": d["pool"],
+            "entrada": d["preco"],
             "t": time.time(),
             "topo": 0.0,
             "var": 0.0,
         }
-    msg = "🎯 PACIENTE ENTROU - " + nome + "/SOL\n"
+    msg = "🎯 PACIENTE ENTROU - " + d["nome"] + "/SOL\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
-    msg += "👶 Idade: %.0fmin\n" % idade
-    msg += "💰 Market cap entrada: $%s" % format(int(fdv), ",")
+    msg += "👶 Idade: %.0fmin\n" % d["idade"]
+    msg += "💰 Market cap entrada: $%s" % format(int(d["fdv"]), ",")
     msg += " | Margem $%.1f\n" % ENTRADA
     msg += "🚀 Sem teto: +%d%% trava," % TRAVA_LIGA
     msg += " persegue topo %d%% atras\n" % TRAVA_ATRAS
@@ -209,16 +216,21 @@ def analisar(mint, p):
 
 def checar():
     global wins, losses, fechado
-    mints = list(posicoes)
-    if not mints:
+    if not posicoes:
         return
-    pares = pares_lote(mints)
-    for mint in mints:
+    enderecos = []
+    for pos in list(posicoes.values()):
+        enderecos.append(pos["pool"])
+    pools = pools_lote(enderecos)
+    for mint in list(posicoes):
         pos = posicoes.get(mint)
-        p = pares.get(mint)
-        if not pos or not p:
+        if not pos:
             continue
-        preco = num(p.get("priceUsd"))
+        item = pools.get(pos["pool"])
+        if not item:
+            continue
+        d = dados_pool(item)
+        preco = d["preco"]
         if preco <= 0:
             continue
         var = (preco / pos["entrada"] - 1) * 100
@@ -230,8 +242,7 @@ def checar():
         if var <= STOP:
             motivo = "Stop"
         elif pos["topo"] >= TRAVA_LIGA:
-            limite = pos["topo"] * 0.8
-            if var <= limite:
+            if var <= pos["topo"] * 0.8:
                 motivo = "Trava"
         if motivo is None and idade_pos >= TEMPO_MAX:
             motivo = "Tempo"
@@ -293,7 +304,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE V6 LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V7 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
@@ -302,21 +313,20 @@ def loop_bot():
     while True:
         try:
             agora = time.time()
-            candidatos = []
-            for m in candidatos_fonte():
-                if m in posicoes:
-                    continue
-                if vistos.get(m, 0) < agora - 300:
-                    candidatos.append(m)
-            candidatos = candidatos[:60]
-            print("candidatos:", len(candidatos))
+            itens = pools_fonte()
+            print("pools:", len(itens))
             print("gemas:", len(posicoes))
-            pares = pares_lote(candidatos)
-            for mint in candidatos:
-                vistos[mint] = agora
-                p = pares.get(mint)
-                if p:
-                    analisar(mint, p)
+            for item in itens:
+                d = dados_pool(item)
+                mint = d["mint"]
+                if not mint:
+                    continue
+                if mint in posicoes:
+                    continue
+                if vistos.get(mint, 0) > agora:
+                    continue
+                vistos[mint] = agora + 300
+                analisar(d)
             if agora - ultimo_resumo >= RESUMO_CADA:
                 ultimo_resumo = agora
                 placar()
