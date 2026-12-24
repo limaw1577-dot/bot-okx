@@ -1,4 +1,4 @@
-# BOT PACIENTE V8 - FONTE JUPITER, SEM CHAVE
+# BOT PACIENTE V8.1 - JUPITER, RITMO LEVE
 import time
 import os
 import requests
@@ -40,9 +40,9 @@ STOP = -25
 TRAVA_LIGA = 30
 TRAVA_ATRAS = 20
 TEMPO_MAX = 180
-INTERVALO = 90
+INTERVALO = 180
 RESUMO_CADA = 300
-CHECA_CADA = 20
+CHECA_CADA = 45
 
 HEAD = {"User-Agent": "Mozilla/5.0"}
 HEAD["Accept"] = "application/json"
@@ -62,8 +62,8 @@ def get_json(url):
     try:
         r = requests.get(url, headers=HEAD, timeout=15)
         if r.status_code == 429:
-            print("429, esperando 60s")
-            time.sleep(60)
+            print("429, esperando 120s")
+            time.sleep(120)
             return None
         if r.status_code == 200:
             return r.json()
@@ -285,7 +285,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE V8 LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V8.1 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
