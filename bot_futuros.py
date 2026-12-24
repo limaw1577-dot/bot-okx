@@ -1,4 +1,4 @@
-# BOT PACIENTE V8.1 - JUPITER, RITMO LEVE
+# BOT PACIENTE V8.2 - JUPITER CORRIGIDO
 import time
 import os
 import requests
@@ -40,7 +40,7 @@ STOP = -25
 TRAVA_LIGA = 30
 TRAVA_ATRAS = 20
 TEMPO_MAX = 180
-INTERVALO = 180
+INTERVALO = 120
 RESUMO_CADA = 300
 CHECA_CADA = 45
 
@@ -59,17 +59,20 @@ rodizio = [0]
 trava_thread = threading.Lock()
 
 def get_json(url):
-    try:
-        r = requests.get(url, headers=HEAD, timeout=15)
-        if r.status_code == 429:
-            print("429, esperando 120s")
-            time.sleep(120)
+    for tentativa in range(2):
+        try:
+            r = requests.get(url, headers=HEAD, timeout=15)
+            if r.status_code == 429:
+                print("429, tenta em 20s")
+                time.sleep(20)
+                continue
+            if r.status_code == 200:
+                return r.json()
+            print("http", r.status_code)
             return None
-        if r.status_code == 200:
-            return r.json()
-        print("http", r.status_code)
-    except Exception as e:
-        print("Erro http:", e)
+        except Exception as e:
+            print("Erro http:", e)
+            return None
     return None
 
 def num(v):
@@ -80,11 +83,10 @@ def num(v):
 
 def tokens_fonte():
     fontes = [
-        "/toptraded/1h?limit=50",
-        "/toporganicscore/1h?limit=50",
         "/recent",
+        "/toporganicscore/1h?limit=50",
     ]
-    caminho = fontes[rodizio[0] % 3]
+    caminho = fontes[rodizio[0] % 2]
     rodizio[0] += 1
     d = get_json(JUP + caminho)
     if not d or not isinstance(d, list):
@@ -161,9 +163,13 @@ def analisar(d):
         return
     if d["liq"] < d["fdv"] * 0.05:
         return
-    if d["var1h"] <= 0 or d["var1h"] > 100:
-        return
-    if d["var5m"] < -2:
+    if d["idade"] < 60:
+        if d["var1h"] > 3000:
+            return
+    else:
+        if d["var1h"] <= 0 or d["var1h"] > 100:
+            return
+    if d["var5m"] < -2 or d["var5m"] > 30:
         return
     if d["vendas"] == 0:
         return
@@ -285,7 +291,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE V8.1 LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V8.2 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
