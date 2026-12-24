@@ -1,4 +1,4 @@
-# BOT INDICE + FOREX V2.1 - PARCELADO
+# BOT INDICE + FOREX V2.3 - SINAL NO MODELO
 import time
 import os
 import requests
@@ -34,6 +34,7 @@ MAX_POS = 3
 META_DIA = 60.0
 STOP_DIA = -40.0
 ESPERA_ENTRADA = 900
+CASTIGO = 1800
 LINHA = "━━━━━━━━━━━━━━"
 HEAD = {"User-Agent": "Mozilla/5.0"}
 
@@ -47,6 +48,7 @@ ATIVOS = [
 ]
 
 posicoes = {}
+castigo_ate = {}
 trava = threading.Lock()
 stats = {}
 ultima_entrada = {}
@@ -89,6 +91,11 @@ def pos_modulo(modulo):
             total += 1
     return total
 
+def livre(modulo):
+    s = stats[modulo]
+    usado = pos_modulo(modulo) * ENTRADA
+    return BANCA + s["fechado"] - usado
+
 def rodape(modulo):
     s = stats[modulo]
     total = s["wins"] + s["losses"]
@@ -96,10 +103,10 @@ def rodape(modulo):
         acerto = "%.0f%%" % (s["wins"] / total * 100)
     else:
         acerto = "--"
-    txt = "Teste | Banca $%.0f" % (BANCA + s["fechado"])
-    txt += " | Dia $%+.0f\n" % s["pnl_dia"]
-    txt += "%dW x %dL | Acerto %s" % (s["wins"], s["losses"], acerto)
-    txt += " | Posicoes %d/%d" % (pos_modulo(modulo), MAX_POS)
+    txt = "📦 Posicoes: %d/%d\n" % (pos_modulo(modulo), MAX_POS)
+    txt += "💰 Capital livre: $%.1f\n" % livre(modulo)
+    txt += "⚽ %dW x %dL | Acerto %s" % (s["wins"], s["losses"], acerto)
+    txt += " | Dia $%+.1f" % s["pnl_dia"]
     return txt
 
 def candles(simbolo):
@@ -144,6 +151,9 @@ def analisar(ativo):
     modulo = ativo["modulo"]
     inicio = sessao_inicio(modulo)
     if inicio is None:
+        return
+    if time.time() < castigo_ate.get(ativo["nome"], 0):
+        print(ativo["nome"], "de castigo")
         return
     if time.time() - ultima_entrada[modulo] < ESPERA_ENTRADA:
         print(modulo, "esperando parcelar")
@@ -223,30 +233,26 @@ def analisar(ativo):
     if not direcao:
         return
     estrelas = 2
-    motivos = []
-    if direcao == "COMPRA":
-        motivos.append("Acima da VWAP")
-    else:
-        motivos.append("Abaixo da VWAP")
-    motivos.append(gatilho)
     if adr_pct < 70:
         estrelas += 1
-        motivos.append("ADR com espaco: andou %.0f%%" % adr_pct)
     if abs(ema9 - ema21) > atr * 0.2:
         estrelas += 1
-        motivos.append("Tendencia nas medias")
     estrelas = min(estrelas, 5)
     if estrelas < 3:
         print("  so", estrelas, "estrelas")
         return
-    entrar(ativo, direcao, preco, atr, motivos, estrelas)
+    entrar(ativo, direcao, preco, atr, gatilho,
+           adr_pct, estrelas)
 
-def entrar(ativo, direcao, preco, atr, motivos, estrelas):
+def entrar(ativo, direcao, preco, atr, gatilho,
+           adr_pct, estrelas):
     nome = ativo["nome"]
     modulo = ativo["modulo"]
     s = stats[modulo]
     with trava:
         if nome in posicoes:
+            return
+        if time.time() < castigo_ate.get(nome, 0):
             return
         if nome == "EUR/USD" and "GBP/USD" in posicoes:
             return
@@ -260,33 +266,40 @@ def entrar(ativo, direcao, preco, atr, motivos, estrelas):
             return
         if s["pnl_dia"] <= STOP_DIA:
             return
-        dist_stop = atr * 1.5
+        dist_stop = atr * 2.5
         if direcao == "COMPRA":
             stop = preco - dist_stop
-            alvo = preco + atr * 3.0
+            alvo = preco + atr * 5.0
         else:
             stop = preco + dist_stop
-            alvo = preco - atr * 3.0
+            alvo = preco - atr * 5.0
         posicoes[nome] = {"ativo": ativo, "direcao": direcao,
                           "entrada": preco, "stop": stop,
                           "alvo": alvo, "dist_stop": dist_stop,
                           "t": time.time(), "lucro": 0.0}
         ultima_entrada[modulo] = time.time()
+    pct_alvo = abs(alvo - preco) / preco * 100
+    pct_stop = abs(preco - stop) / preco * 100
     if direcao == "COMPRA":
-        msg = "🟢🟢🟢 COMPRA 🟢🟢🟢\n"
+        msg = "🟢 COMPRA - " + nome + "\n"
+        seta = "📈"
+        lado_vwap = "acima da VWAP"
     else:
-        msg = "🔴🔴🔴 VENDA 🔴🔴🔴\n"
-    msg += modulo + " | " + nome + "\n"
+        msg = "🔴 VENDA - " + nome + "\n"
+        seta = "📉"
+        lado_vwap = "abaixo da VWAP"
     msg += LINHA + "\n"
-    msg += "Hora: " + agora_br().strftime("%H:%M") + "\n\n"
-    msg += "Entrada: " + fmt(preco) + "\n"
-    msg += "Alvo:    " + fmt(alvo) + "  -> +$40\n"
-    msg += "Stop:    " + fmt(stop) + "  -> -$20\n\n"
-    msg += "Por que?\n"
-    for m in motivos:
-        msg += "OK " + m + "\n"
-    msg += "\nConfianca: " + "*" * estrelas
-    msg += " %d de 5\n" % estrelas
+    msg += "🧪 Teste, sem dinheiro\n"
+    msg += seta + " " + direcao
+    msg += " Margem $%.1f\n" % ENTRADA
+    msg += "💰 Entrada: " + fmt(preco) + "\n"
+    msg += "🎯 Alvo +%.2f%%: " % pct_alvo
+    msg += fmt(alvo) + " fecha tudo\n"
+    msg += "🔴 Stop -%.2f%%: " % pct_stop
+    msg += fmt(stop) + "\n"
+    msg += "🔥 " + gatilho + ", " + lado_vwap + "\n"
+    msg += "📊 ADR: andou %.0f%%" % adr_pct
+    msg += " | Confianca: %d/5\n" % estrelas
     msg += LINHA + "\n" + rodape(modulo)
     tg(msg)
 
@@ -333,34 +346,39 @@ def checar():
                     s["wins"] += 1
                 else:
                     s["losses"] += 1
+                    castigo_ate[nome] = time.time() + CASTIGO
                 del posicoes[nome]
-            msg = "FECHOU - " + modulo + " | " + nome + "\n"
+            msg = "🏁 FECHOU - " + nome + "\n"
             msg += LINHA + "\n"
+            msg += "🧪 Teste, sem dinheiro\n"
             if lucro >= 0:
-                msg += "GANHO " + motivo
+                msg += "✅ " + motivo
             else:
-                msg += "PERDA " + motivo
-            msg += "  $%+.2f (%+.2f%%)\n" % (lucro, pct)
-            msg += fmt(pos["entrada"]) + " -> " + fmt(preco)
-            msg += "\nDurou %d minutos\n\n" % duracao
+                msg += "❌ " + motivo
+            msg += " $%+.2f (%+.2f%%)\n" % (lucro, pct)
+            msg += "💰 Entrada: " + fmt(pos["entrada"])
+            msg += " -> Saida: " + fmt(preco) + "\n"
+            msg += "⏱️ Durou %d minutos\n" % duracao
+            if lucro < 0:
+                msg += "🚫 " + nome + " de castigo por 30min\n"
             if s["pnl_dia"] >= META_DIA:
-                msg += "META DO DIA BATIDA\n"
+                msg += "🎉 META DO DIA BATIDA\n"
             if s["pnl_dia"] <= STOP_DIA:
-                msg += "STOP DO DIA\n"
-            msg += rodape(modulo)
+                msg += "⛔ STOP DO DIA\n"
+            msg += LINHA + "\n" + rodape(modulo)
             tg(msg)
 
 def loop_bot():
     global dia_atual
-    msg = "BOT INDICE + FOREX V2.1 LIGADO\n" + LINHA + "\n"
-    msg += "Teste, sem dinheiro, so grafico\n"
-    msg += "Banca $60 cada | 3 entradas de $20\n"
-    msg += "Alvo +$40 | Stop -$20\n"
-    msg += "Meta do dia +$60 | Stop do dia -$40\n"
-    msg += "Uma entrada nova a cada 15min\n"
-    msg += "INDICE 10h-12h e 14h30-16h30\n"
-    msg += "FOREX 4h-8h e 9h30-13h"
+    msg = "📈 BOT INDICE + FOREX V2.3 LIGADO\n"
+    msg += LINHA + "\n"
+    msg += "🧪 Teste, sem dinheiro, so grafico\n"
+    msg += "💰 Banca $60 cada | 3 entradas de $20\n"
+    msg += "🎯 Alvo +$40 | 🔴 Stop -$20\n"
+    msg += "🕙 INDICE 10h-12h e 14h30-16h30\n"
+    msg += "🕙 FOREX 4h-8h e 9h30-13h"
     tg(msg)
+    ciclo = 0
     while True:
         try:
             hoje = agora_br().strftime("%Y-%m-%d")
@@ -369,13 +387,15 @@ def loop_bot():
                 for s in stats.values():
                     s["pnl_dia"] = 0.0
             checar()
-            for ativo in ATIVOS:
-                if no_fluxo(ativo["modulo"]):
-                    analisar(ativo)
-            print("ciclo", agora_br().strftime("%H:%M"))
+            ciclo += 1
+            if ciclo % 2 == 0:
+                for ativo in ATIVOS:
+                    if no_fluxo(ativo["modulo"]):
+                        analisar(ativo)
+                print("ciclo", agora_br().strftime("%H:%M"))
         except Exception as e:
             print("Erro geral:", e)
-        time.sleep(60)
+        time.sleep(30)
 
 threading.Thread(target=loop_bot, daemon=True).start()
 
