@@ -1,4 +1,4 @@
-# BOT PACIENTE - BANCA $30 - 6x $5
+# BOT PACIENTE V2 - FILTRO APERTADO - SEM PREVIA
 import time
 import os
 import requests
@@ -16,6 +16,10 @@ def tg(msg):
         url = "https://api.telegram.org/bot"
         url += TOKEN + "/sendMessage"
         dados = {"chat_id": CHAT, "text": msg}
+        dados["disable_web_page_preview"] = True
+        dados["link_preview_options"] = {
+            "is_disabled": True
+        }
         requests.post(url, json=dados, timeout=10)
     except Exception as e:
         print("Erro Telegram:", e)
@@ -121,16 +125,30 @@ def analisar(mint):
     base = p.get("baseToken") or {}
     nome = base.get("symbol", "?")
     fdv = num(p.get("fdv"))
+    liq = num((p.get("liquidity") or {}).get("usd"))
     tx = (p.get("txns") or {}).get("h1") or {}
     compras = int(tx.get("buys") or 0)
     vendas = int(tx.get("sells") or 0)
     mud = p.get("priceChange") or {}
     var1h = num(mud.get("h1"))
+    var5m = num(mud.get("m5"))
     preco = num(p.get("priceUsd"))
-    print(nome, "FDV", int(fdv), compras, "x", vendas)
+    print(nome, "%.0fmin" % idade, "FDV", int(fdv))
+    print(" ", compras, "x", vendas)
+    print("  1h %+.0f%% 5m %+.0f%%" % (var1h, var5m))
+    if idade < 20 or idade > 180:
+        return
     if fdv < FDV_MIN or fdv > FDV_MAX:
         return
-    if var1h <= 0 or compras <= vendas:
+    if liq < fdv * 0.10:
+        return
+    if var1h < 10 or var1h > 80:
+        return
+    if var5m <= 0:
+        return
+    if vendas == 0:
+        return
+    if compras < vendas * 1.5:
         return
     if preco <= 0:
         return
@@ -233,7 +251,7 @@ def placar():
 
 def loop_bot():
     global ultimo_resumo
-    msg = "🎯 PACIENTE LIGADO\n" + LINHA + "\n"
+    msg = "🎯 PACIENTE V2 LIGADO\n" + LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += "💰 Banca $%.0f" % BANCA
     msg += " | %d entradas de $%.0f\n\n" % (MAX_GEMAS, ENTRADA)
