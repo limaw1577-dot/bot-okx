@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.2 - MARGEM 100, ALAV 10X
+# BOT CRIPTO V4.3 - DISTANCIA MINIMA
 import time
 import os
 import requests
@@ -39,6 +39,7 @@ ESPERA = 300
 CASTIGO = 1800
 ATR_STOP = 1.25
 ATR_ALVO = 2.5
+ALVO_MIN_PCT = 0.25
 TEMPO_MAX = 5400
 LINHA = "━━━━━━━━━━━━━━"
 HEAD = {"User-Agent": "Mozilla/5.0"}
@@ -176,6 +177,9 @@ def analisar(ativo):
         tr = max(tr, abs(cs[i]["low"] - cs[i-1]["close"]))
         trs.append(tr)
     atr = sum(trs[-14:]) / min(14, len(trs))
+    if atr * ATR_ALVO / preco * 100 < ALVO_MIN_PCT:
+        print(ativo["nome"], "parada demais, pulando")
+        return None
     ranges = []
     for dia, lista in dias.items():
         if dia == hoje or len(lista) < 10:
@@ -354,11 +358,11 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V4.2 LIGADO\n"
+    msg = "📈 BOT CRIPTO V4.3 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $2000 | Margem $100 10x\n"
-    msg += "🎯 Alvo 2 pra stop 1, fatia rapida\n"
+    msg += "🎯 Alvo 2 pra stop 1, minimo 0.25%\n"
     msg += "🕙 CRIPTO 7h-21h, top 30, max 2"
     tg(msg)
     ciclo = 0
