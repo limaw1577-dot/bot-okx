@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.3 - DISTANCIA MINIMA
+# BOT CRIPTO V4.4 - ANTI ESTICADO + PAUSA
 import time
 import os
 import requests
@@ -40,6 +40,8 @@ CASTIGO = 1800
 ATR_STOP = 1.25
 ATR_ALVO = 2.5
 ALVO_MIN_PCT = 0.25
+ESTICADO = 1.5
+PAUSA = 1800
 TEMPO_MAX = 5400
 LINHA = "━━━━━━━━━━━━━━"
 HEAD = {"User-Agent": "Mozilla/5.0"}
@@ -65,6 +67,8 @@ stats = {"wins": 0, "losses": 0, "fechado": 0.0, "pnl_dia": 0.0}
 ultima_entrada = 0
 dia_atual = ""
 rodizio = 0
+stops_seguidos = 0
+pausa_ate = 0
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
@@ -136,6 +140,8 @@ def fmt(v):
 def analisar(ativo):
     if not no_fluxo():
         return None
+    if time.time() < pausa_ate:
+        return None
     if ativo["nome"] in posicoes:
         return None
     if time.time() < castigo_ate.get(ativo["nome"], 0):
@@ -178,7 +184,6 @@ def analisar(ativo):
         trs.append(tr)
     atr = sum(trs[-14:]) / min(14, len(trs))
     if atr * ATR_ALVO / preco * 100 < ALVO_MIN_PCT:
-        print(ativo["nome"], "parada demais, pulando")
         return None
     ranges = []
     for dia, lista in dias.items():
@@ -196,17 +201,18 @@ def analisar(ativo):
     if adr_pct > 95:
         return None
     perto = abs(preco - ema9) < atr * 0.8
+    esticado = abs(preco - vwap) > atr * ESTICADO
     direcao = None
     gatilho = ""
     if preco > vwap and ema9 > ema21:
-        if preco > max_ab:
+        if preco > max_ab and not esticado:
             direcao = "COMPRA"
             gatilho = "Rompeu range da abertura"
         elif perto:
             direcao = "COMPRA"
             gatilho = "Repique na media de 9"
     if preco < vwap and ema9 < ema21:
-        if preco < min_ab:
+        if preco < min_ab and not esticado:
             direcao = "VENDA"
             gatilho = "Perdeu range da abertura"
         elif perto:
@@ -238,6 +244,8 @@ def entrar(sinal):
         if nome in posicoes:
             return
         if time.time() < castigo_ate.get(nome, 0):
+            return
+        if time.time() < pausa_ate:
             return
         if len(posicoes) >= MAX_POS:
             return
@@ -289,6 +297,7 @@ def entrar(sinal):
     tg(msg)
 
 def checar():
+    global stops_seguidos, pausa_ate
     for nome in list(posicoes):
         pos = posicoes.get(nome)
         if not pos:
@@ -325,6 +334,7 @@ def checar():
         if motivo:
             duracao = int((time.time() - pos["t"]) / 60)
             pct = andou / pos["entrada"] * 100
+            pausou = False
             with trava:
                 if nome not in posicoes:
                     continue
@@ -332,9 +342,15 @@ def checar():
                 stats["pnl_dia"] += lucro
                 if lucro > 0:
                     stats["wins"] += 1
+                    stops_seguidos = 0
                 else:
                     stats["losses"] += 1
+                    stops_seguidos += 1
                     castigo_ate[nome] = time.time() + CASTIGO
+                    if stops_seguidos >= 3:
+                        pausa_ate = time.time() + PAUSA
+                        stops_seguidos = 0
+                        pausou = True
                 del posicoes[nome]
             msg = "🏁 FECHOU - " + nome + "\n"
             msg += LINHA + "\n"
@@ -349,6 +365,8 @@ def checar():
             msg += "⏱️ Durou %d minutos\n" % duracao
             if lucro < 0:
                 msg += "🚫 " + nome + " de castigo por 30min\n"
+            if pausou:
+                msg += "😴 3 stops seguidos, pausa de 30min\n"
             if stats["pnl_dia"] >= META_DIA:
                 msg += "🎉 META DO DIA BATIDA\n"
             if stats["pnl_dia"] <= STOP_DIA:
@@ -358,11 +376,12 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V4.3 LIGADO\n"
+    msg = "📈 BOT CRIPTO V4.4 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $2000 | Margem $100 10x\n"
     msg += "🎯 Alvo 2 pra stop 1, minimo 0.25%\n"
+    msg += "🛡️ Anti-esticado + pausa apos 3 stops\n"
     msg += "🕙 CRIPTO 7h-21h, top 30, max 2"
     tg(msg)
     ciclo = 0
