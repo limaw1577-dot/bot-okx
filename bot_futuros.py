@@ -1,4 +1,4 @@
-# BOT CRIPTO V5.1 - MEDIDOR DE MAXIMO A FAVOR
+# BOT CRIPTO V5.2 - STOP MOVEL, ATE MEIA-NOITE
 import time
 import os
 import requests
@@ -44,6 +44,9 @@ ALVO_MIN_PCT = 0.35
 ESTICADO = 1.5
 PAUSA = 1800
 TEMPO_MAX = 5400
+MOVEL_ATIVA = 0.30        # ativa com +0.30% a favor
+MOVEL_DIST = 0.18         # segue 0.18% atras do maximo
+MOVEL_PISO = 0.12         # minimo garantido, cobre a taxa
 LINHA = "━━━━━━━━━━━━━━"
 HEAD = {"User-Agent": "Mozilla/5.0"}
 
@@ -81,7 +84,7 @@ def agora_br():
 def no_fluxo():
     a = agora_br()
     m = a.hour * 60 + a.minute
-    return 420 <= m <= 1260   # 7h-21h, sem mexer
+    return 420 <= m <= 1439   # 7h-meia-noite
 
 def nome_periodo():
     h = agora_br().hour
@@ -353,7 +356,7 @@ def entrar(sinal):
                           "dist_alvo": dist_alvo,
                           "periodo": nome_periodo(),
                           "t": time.time(), "lucro": 0.0,
-                          "max_favor": 0.0}
+                          "max_favor": 0.0, "movel": False}
         ultima_entrada = time.time()
     pct_alvo = abs(alvo - preco) / preco * 100
     pct_stop = abs(preco - stop) / preco * 100
@@ -381,6 +384,8 @@ def entrar(sinal):
     msg += " (-$%.2f bruto / -$%.2f liquido)\n" % (
         POSICAO * pct_stop / 100,
         POSICAO * pct_stop / 100 + TAXA)
+    msg += "🛡️ Movel ativa em +%.2f%%, protege +%.2f%%\n" % (
+        MOVEL_ATIVA, MOVEL_PISO)
     msg += "🔥 " + sinal["gatilho"] + ", " + lado_vwap + "\n"
     msg += "🧭 Contexto BTC: " + contexto + "\n"
     msg += "📍 Range do dia: %.0f%%" % (sinal["pos_range"] * 100)
@@ -406,10 +411,34 @@ def checar():
         favor_pct = andou / pos["entrada"] * 100
         if favor_pct > pos["max_favor"]:
             pos["max_favor"] = favor_pct
+        # stop movel: protege e persegue o preco
+        if pos["max_favor"] >= MOVEL_ATIVA:
+            piso_pct = max(MOVEL_PISO,
+                           pos["max_favor"] - MOVEL_DIST)
+            if pos["direcao"] == "COMPRA":
+                novo_stop = pos["entrada"] * (1 + piso_pct / 100)
+                if novo_stop > pos["stop"]:
+                    pos["stop"] = novo_stop
+            else:
+                novo_stop = pos["entrada"] * (1 - piso_pct / 100)
+                if novo_stop < pos["stop"]:
+                    pos["stop"] = novo_stop
+            if not pos["movel"]:
+                pos["movel"] = True
+                msg = "🛡️ STOP MOVEL ATIVO - " + nome + "\n"
+                msg += "Chegou a %+.2f%% a favor\n" % pos["max_favor"]
+                msg += "Pior resultado agora: +%.2f%%" % piso_pct
+                msg += " (nao perde mais)"
+                tg(msg)
         # 10x: lucro sobre a posicao de $500
         lucro = POSICAO * andou / pos["entrada"]
         teto = POSICAO * pos["dist_alvo"] / pos["entrada"]
-        piso = -POSICAO * pos["dist_stop"] / pos["entrada"]
+        if pos["movel"]:
+            piso_pct = max(MOVEL_PISO,
+                           pos["max_favor"] - MOVEL_DIST)
+            piso = POSICAO * piso_pct / 100
+        else:
+            piso = -POSICAO * pos["dist_stop"] / pos["entrada"]
         lucro = max(piso, min(teto, lucro))
         pos["lucro"] = lucro
         motivo = None
@@ -417,12 +446,12 @@ def checar():
             if preco >= pos["alvo"]:
                 motivo = "ALVO BATIDO"
             elif preco <= pos["stop"]:
-                motivo = "STOP"
+                motivo = "STOP MOVEL" if pos["movel"] else "STOP"
         else:
             if preco <= pos["alvo"]:
                 motivo = "ALVO BATIDO"
             elif preco >= pos["stop"]:
-                motivo = "STOP"
+                motivo = "STOP MOVEL" if pos["movel"] else "STOP"
         if motivo is None:
             if time.time() - pos["t"] > TEMPO_MAX:
                 motivo = "TEMPO ESGOTADO"
@@ -483,18 +512,19 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.1 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.2 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
     msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.35%\n"
+    msg += "🛡️ Stop movel: ativa +0.30%, segue 0.18% atras\n"
     msg += "📐 Medindo maximo a favor de cada trade\n"
     msg += "✅ Repique so com candle de confirmacao\n"
     msg += "📍 Nao compra topo, nao vende fundo do range\n"
     msg += "🧾 Taxa $0.60 descontada no placar\n"
     msg += "🧭 Contexto BTC, dobra so a favor da mare\n"
     msg += "🌅🌇🌙 Placar manha x tarde x noite\n"
-    msg += "🕙 CRIPTO 7h-21h, top 30, max 2"
+    msg += "🕙 CRIPTO 7h-meia-noite, top 30, max 2"
     tg(msg)
     ciclo = 0
     while True:
