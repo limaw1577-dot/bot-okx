@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.6 - CONTEXTO BTC + TAXA REAL
+# BOT CRIPTO V4.7 - CONTEXTO BTC + 2 ALINHADAS
 import time
 import os
 import requests
@@ -299,9 +299,11 @@ def entrar(sinal):
             return
         if len(posicoes) >= MAX_POS:
             return
+        alinhado = (contexto == "ALTA" and direcao == "COMPRA") or \
+                   (contexto == "BAIXA" and direcao == "VENDA")
         for p in posicoes.values():
-            if p["direcao"] == direcao:
-                return   # uma aposta por direcao
+            if p["direcao"] == direcao and not alinhado:
+                return   # dobra so a favor do BTC
         if time.time() - ultima_entrada < ESPERA:
             return
         if stats["pnl_dia"] >= META_DIA:
@@ -446,15 +448,15 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V4.6 LIGADO\n"
+    msg = "📈 BOT CRIPTO V4.7 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
     msg += "🎯 Alvo 2.6 pra stop 1, minimo 0.35%\n"
     msg += "🧾 Taxa $0.60 descontada no placar\n"
-    msg += "🧭 Filtro de contexto pelo BTC\n"
+    msg += "🧭 Contexto BTC, dobra so a favor da mare\n"
     msg += "🌅🌇 Placar manha x tarde separado\n"
-    msg += "🕙 CRIPTO 7h-21h, top 30, max 2, 1 por direcao"
+    msg += "🕙 CRIPTO 7h-21h, top 30, max 2"
     tg(msg)
     ciclo = 0
     while True:
