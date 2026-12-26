@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.5 - BANCA 500 + TAXA REAL + MANHA/TARDE
+# BOT CRIPTO V4.6 - CONTEXTO BTC + TAXA REAL
 import time
 import os
 import requests
@@ -72,6 +72,7 @@ dia_atual = ""
 rodizio = 0
 stops_seguidos = 0
 pausa_ate = 0
+contexto = "NEUTRO"   # contexto do mercado pelo BTC
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
@@ -132,6 +133,41 @@ def ema(valores, periodo_ema):
     for v in valores[1:]:
         atual = v * k + atual * (1 - k)
     return atual
+
+def ler_contexto():
+    global contexto
+    cs = candles("BTC-USD")
+    if len(cs) < 30:
+        return
+    hoje = agora_br().date()
+    da_sessao = []
+    for c in cs:
+        momento = datetime.utcfromtimestamp(c["t"])
+        momento = momento - timedelta(hours=3)
+        if momento.date() == hoje:
+            minutos = momento.hour * 60 + momento.minute
+            if minutos >= 420:
+                da_sessao.append(c)
+    if len(da_sessao) < 7:
+        return
+    preco = da_sessao[-1]["close"]
+    soma_pv = 0
+    soma_v = 0
+    for c in da_sessao:
+        tipico = (c["high"] + c["low"] + c["close"]) / 3
+        soma_pv += tipico * max(c["vol"], 1)
+        soma_v += max(c["vol"], 1)
+    vwap = soma_pv / soma_v
+    fech = [c["close"] for c in cs[-60:]]
+    ema9 = ema(fech, 9)
+    ema21 = ema(fech, 21)
+    if preco > vwap and ema9 > ema21:
+        contexto = "ALTA"
+    elif preco < vwap and ema9 < ema21:
+        contexto = "BAIXA"
+    else:
+        contexto = "NEUTRO"
+    print("CONTEXTO BTC:", contexto)
 
 def fmt(v):
     if v >= 1000:
@@ -227,6 +263,13 @@ def analisar(ativo):
             gatilho = "Repique na media de 9"
     if not direcao:
         return None
+    # filtro de contexto: nao opera contra o BTC
+    if contexto == "ALTA" and direcao == "VENDA":
+        print("BARRADO pelo contexto", ativo["nome"], direcao)
+        return None
+    if contexto == "BAIXA" and direcao == "COMPRA":
+        print("BARRADO pelo contexto", ativo["nome"], direcao)
+        return None
     estrelas = 2
     if adr_pct < 70:
         estrelas += 1
@@ -307,6 +350,7 @@ def entrar(sinal):
         POSICAO * pct_stop / 100,
         POSICAO * pct_stop / 100 + TAXA)
     msg += "🔥 " + sinal["gatilho"] + ", " + lado_vwap + "\n"
+    msg += "🧭 Contexto BTC: " + contexto + "\n"
     msg += "📊 ADR: andou %.0f%%" % sinal["adr_pct"]
     msg += " | Confianca: %d/5\n" % sinal["estrelas"]
     msg += LINHA + "\n" + rodape()
@@ -402,12 +446,13 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V4.5 LIGADO\n"
+    msg = "📈 BOT CRIPTO V4.6 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
     msg += "🎯 Alvo 2.6 pra stop 1, minimo 0.35%\n"
     msg += "🧾 Taxa $0.60 descontada no placar\n"
+    msg += "🧭 Filtro de contexto pelo BTC\n"
     msg += "🌅🌇 Placar manha x tarde separado\n"
     msg += "🕙 CRIPTO 7h-21h, top 30, max 2, 1 por direcao"
     tg(msg)
@@ -425,6 +470,7 @@ def loop_bot():
             checar()
             ciclo += 1
             if ciclo % 2 == 0 and no_fluxo():
+                ler_contexto()
                 lote = ATIVOS[rodizio:rodizio + 15]
                 if len(lote) < 15:
                     lote += ATIVOS[:15 - len(lote)]
