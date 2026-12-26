@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.7 - CONTEXTO BTC + 2 ALINHADAS
+# BOT CRIPTO V5.0 - MANHA TARDE NOITE
 import time
 import os
 import requests
@@ -39,7 +39,7 @@ STOP_DIA = -20.0
 ESPERA = 300
 CASTIGO = 1800
 ATR_STOP = 1.25
-ATR_ALVO = 3.25
+ATR_ALVO = 2.25           # 1.8x o stop
 ALVO_MIN_PCT = 0.35
 ESTICADO = 1.5
 PAUSA = 1800
@@ -66,7 +66,8 @@ castigo_ate = {}
 trava = threading.Lock()
 stats = {"wins": 0, "losses": 0, "fechado": 0.0, "pnl_dia": 0.0}
 periodo = {"MANHA": {"w": 0, "l": 0, "pnl": 0.0},
-           "TARDE": {"w": 0, "l": 0, "pnl": 0.0}}
+           "TARDE": {"w": 0, "l": 0, "pnl": 0.0},
+           "NOITE": {"w": 0, "l": 0, "pnl": 0.0}}
 ultima_entrada = 0
 dia_atual = ""
 rodizio = 0
@@ -81,6 +82,14 @@ def no_fluxo():
     a = agora_br()
     m = a.hour * 60 + a.minute
     return 420 <= m <= 1260   # 7h-21h, sem mexer
+
+def nome_periodo():
+    h = agora_br().hour
+    if h < 12:
+        return "MANHA"
+    if h < 18:
+        return "TARDE"
+    return "NOITE"
 
 def livre():
     usado = len(posicoes) * MARGEM
@@ -99,8 +108,10 @@ def rodape():
     txt += " | Dia $%+.1f\n" % stats["pnl_dia"]
     m = periodo["MANHA"]
     t = periodo["TARDE"]
+    n = periodo["NOITE"]
     txt += "🌅 Manha $%+.1f (%dW/%dL)" % (m["pnl"], m["w"], m["l"])
-    txt += " | 🌇 Tarde $%+.1f (%dW/%dL)" % (t["pnl"], t["w"], t["l"])
+    txt += " | 🌇 Tarde $%+.1f (%dW/%dL)\n" % (t["pnl"], t["w"], t["l"])
+    txt += "🌙 Noite $%+.1f (%dW/%dL)" % (n["pnl"], n["w"], n["l"])
     return txt
 
 def candles(simbolo):
@@ -117,10 +128,11 @@ def candles(simbolo):
         q = res["indicators"]["quote"][0]
         lista = []
         for i in range(len(tempos)):
-            if q["close"][i] is None:
+            if q["close"][i] is None or q["open"][i] is None:
                 continue
-            lista.append({"t": tempos[i], "high": q["high"][i],
-                          "low": q["low"][i], "close": q["close"][i],
+            lista.append({"t": tempos[i], "open": q["open"][i],
+                          "high": q["high"][i], "low": q["low"][i],
+                          "close": q["close"][i],
                           "vol": q["volume"][i] or 0})
         return lista
     except Exception as e:
@@ -235,8 +247,9 @@ def analisar(ativo):
         ranges.append(max(c["high"] for c in lista)
                       - min(c["low"] for c in lista))
     adr = sum(ranges) / len(ranges) if ranges else atr * 20
-    andou = max(c["high"] for c in do_dia)
-    andou -= min(c["low"] for c in do_dia)
+    max_dia = max(c["high"] for c in do_dia)
+    min_dia = min(c["low"] for c in do_dia)
+    andou = max_dia - min_dia
     adr_pct = andou / adr * 100 if adr else 100
     abertura = da_sessao[:6]
     max_ab = max(c["high"] for c in abertura)
@@ -245,22 +258,26 @@ def analisar(ativo):
         return None
     perto = abs(preco - ema9) < atr * 0.8
     esticado = abs(preco - vwap) > atr * ESTICADO
+    # confirmacao: ultimo candle fechado a favor
+    ult = cs[-2]
+    conf_compra = ult["close"] > ult["open"] and ult["close"] > ema9
+    conf_venda = ult["close"] < ult["open"] and ult["close"] < ema9
     direcao = None
     gatilho = ""
     if preco > vwap and ema9 > ema21:
         if preco > max_ab and not esticado:
             direcao = "COMPRA"
             gatilho = "Rompeu range da abertura"
-        elif perto:
+        elif perto and conf_compra:
             direcao = "COMPRA"
-            gatilho = "Repique na media de 9"
+            gatilho = "Repique confirmado na media de 9"
     if preco < vwap and ema9 < ema21:
         if preco < min_ab and not esticado:
             direcao = "VENDA"
             gatilho = "Perdeu range da abertura"
-        elif perto:
+        elif perto and conf_venda:
             direcao = "VENDA"
-            gatilho = "Repique na media de 9"
+            gatilho = "Repique confirmado na media de 9"
     if not direcao:
         return None
     # filtro de contexto: nao opera contra o BTC
@@ -269,6 +286,17 @@ def analisar(ativo):
         return None
     if contexto == "BAIXA" and direcao == "COMPRA":
         print("BARRADO pelo contexto", ativo["nome"], direcao)
+        return None
+    # filtro de localizacao: nao compra topo, nao vende fundo
+    if max_dia > min_dia:
+        pos_range = (preco - min_dia) / (max_dia - min_dia)
+    else:
+        pos_range = 0.5
+    if direcao == "COMPRA" and pos_range > 0.75:
+        print("BARRADO no topo", ativo["nome"], round(pos_range, 2))
+        return None
+    if direcao == "VENDA" and pos_range < 0.25:
+        print("BARRADO no fundo", ativo["nome"], round(pos_range, 2))
         return None
     estrelas = 2
     if adr_pct < 70:
@@ -281,7 +309,8 @@ def analisar(ativo):
     print("SINAL", ativo["nome"], direcao, estrelas, "estrelas")
     return {"ativo": ativo, "direcao": direcao, "preco": preco,
             "atr": atr, "gatilho": gatilho,
-            "adr_pct": adr_pct, "estrelas": estrelas}
+            "adr_pct": adr_pct, "estrelas": estrelas,
+            "pos_range": pos_range}
 
 def entrar(sinal):
     global ultima_entrada
@@ -318,11 +347,11 @@ def entrar(sinal):
         else:
             stop = preco + dist_stop
             alvo = preco - dist_alvo
-        per = "MANHA" if agora_br().hour < 13 else "TARDE"
         posicoes[nome] = {"ativo": ativo, "direcao": direcao,
                           "entrada": preco, "stop": stop,
                           "alvo": alvo, "dist_stop": dist_stop,
-                          "dist_alvo": dist_alvo, "periodo": per,
+                          "dist_alvo": dist_alvo,
+                          "periodo": nome_periodo(),
                           "t": time.time(), "lucro": 0.0}
         ultima_entrada = time.time()
     pct_alvo = abs(alvo - preco) / preco * 100
@@ -353,7 +382,8 @@ def entrar(sinal):
         POSICAO * pct_stop / 100 + TAXA)
     msg += "🔥 " + sinal["gatilho"] + ", " + lado_vwap + "\n"
     msg += "🧭 Contexto BTC: " + contexto + "\n"
-    msg += "📊 ADR: andou %.0f%%" % sinal["adr_pct"]
+    msg += "📍 Range do dia: %.0f%%" % (sinal["pos_range"] * 100)
+    msg += " | ADR: andou %.0f%%" % sinal["adr_pct"]
     msg += " | Confianca: %d/5\n" % sinal["estrelas"]
     msg += LINHA + "\n" + rodape()
     tg(msg)
@@ -448,14 +478,16 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V4.7 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.0 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
-    msg += "🎯 Alvo 2.6 pra stop 1, minimo 0.35%\n"
+    msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.35%\n"
+    msg += "✅ Repique so com candle de confirmacao\n"
+    msg += "📍 Nao compra topo, nao vende fundo do range\n"
     msg += "🧾 Taxa $0.60 descontada no placar\n"
     msg += "🧭 Contexto BTC, dobra so a favor da mare\n"
-    msg += "🌅🌇 Placar manha x tarde separado\n"
+    msg += "🌅🌇🌙 Placar manha x tarde x noite\n"
     msg += "🕙 CRIPTO 7h-21h, top 30, max 2"
     tg(msg)
     ciclo = 0
