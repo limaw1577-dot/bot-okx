@@ -1,4 +1,4 @@
-# BOT CRIPTO V5.0 - MANHA TARDE NOITE
+# BOT CRIPTO V5.1 - MEDIDOR DE MAXIMO A FAVOR
 import time
 import os
 import requests
@@ -352,7 +352,8 @@ def entrar(sinal):
                           "alvo": alvo, "dist_stop": dist_stop,
                           "dist_alvo": dist_alvo,
                           "periodo": nome_periodo(),
-                          "t": time.time(), "lucro": 0.0}
+                          "t": time.time(), "lucro": 0.0,
+                          "max_favor": 0.0}
         ultima_entrada = time.time()
     pct_alvo = abs(alvo - preco) / preco * 100
     pct_stop = abs(preco - stop) / preco * 100
@@ -402,6 +403,9 @@ def checar():
             andou = preco - pos["entrada"]
         else:
             andou = pos["entrada"] - preco
+        favor_pct = andou / pos["entrada"] * 100
+        if favor_pct > pos["max_favor"]:
+            pos["max_favor"] = favor_pct
         # 10x: lucro sobre a posicao de $500
         lucro = POSICAO * andou / pos["entrada"]
         teto = POSICAO * pos["dist_alvo"] / pos["entrada"]
@@ -461,6 +465,7 @@ def checar():
             msg += " $%+.2f liquido (%+.2f%% no preco, 10x)\n" % (
                 lucro, pct)
             msg += "🧾 Bruto $%+.2f - taxa $%.2f\n" % (bruto, TAXA)
+            msg += "📐 Chegou a %+.2f%% a favor\n" % pos["max_favor"]
             msg += "💰 Entrada: " + fmt(pos["entrada"])
             msg += " -> Saida: " + fmt(preco) + "\n"
             msg += "⏱️ Durou %d minutos | %s\n" % (
@@ -478,11 +483,12 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.0 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.1 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
     msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.35%\n"
+    msg += "📐 Medindo maximo a favor de cada trade\n"
     msg += "✅ Repique so com candle de confirmacao\n"
     msg += "📍 Nao compra topo, nao vende fundo do range\n"
     msg += "🧾 Taxa $0.60 descontada no placar\n"
