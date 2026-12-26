@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.4 - ANTI ESTICADO + PAUSA
+# BOT CRIPTO V4.5 - TAXA REAL + MANHA/TARDE
 import time
 import os
 import requests
@@ -28,18 +28,19 @@ app = Flask(__name__)
 def home():
     return "BOT RODANDO"
 
-BANCA = 2000.0
+BANCA = 500.0
 MARGEM = 100.0
 ALAV = 10
-POSICAO = MARGEM * ALAV
+POSICAO = MARGEM * ALAV   # $1000: 10x ganho, 10x perda
+TAXA = 1.20               # ida + volta sobre $1000
 MAX_POS = 2
 META_DIA = 60.0
 STOP_DIA = -40.0
 ESPERA = 300
 CASTIGO = 1800
 ATR_STOP = 1.25
-ATR_ALVO = 2.5
-ALVO_MIN_PCT = 0.25
+ATR_ALVO = 3.25
+ALVO_MIN_PCT = 0.35
 ESTICADO = 1.5
 PAUSA = 1800
 TEMPO_MAX = 5400
@@ -64,6 +65,8 @@ posicoes = {}
 castigo_ate = {}
 trava = threading.Lock()
 stats = {"wins": 0, "losses": 0, "fechado": 0.0, "pnl_dia": 0.0}
+periodo = {"MANHA": {"w": 0, "l": 0, "pnl": 0.0},
+           "TARDE": {"w": 0, "l": 0, "pnl": 0.0}}
 ultima_entrada = 0
 dia_atual = ""
 rodizio = 0
@@ -76,7 +79,7 @@ def agora_br():
 def no_fluxo():
     a = agora_br()
     m = a.hour * 60 + a.minute
-    return 420 <= m <= 1260
+    return 420 <= m <= 1260   # 7h-21h, sem mexer
 
 def livre():
     usado = len(posicoes) * MARGEM
@@ -92,7 +95,11 @@ def rodape():
     txt += "💰 Capital livre: $%.1f\n" % livre()
     txt += "⚽ %dW x %dL | Acerto %s" % (
         stats["wins"], stats["losses"], acerto)
-    txt += " | Dia $%+.1f" % stats["pnl_dia"]
+    txt += " | Dia $%+.1f\n" % stats["pnl_dia"]
+    m = periodo["MANHA"]
+    t = periodo["TARDE"]
+    txt += "🌅 Manha $%+.1f (%dW/%dL)" % (m["pnl"], m["w"], m["l"])
+    txt += " | 🌇 Tarde $%+.1f (%dW/%dL)" % (t["pnl"], t["w"], t["l"])
     return txt
 
 def candles(simbolo):
@@ -119,8 +126,8 @@ def candles(simbolo):
         print("Erro candles", simbolo, e)
         return []
 
-def ema(valores, periodo):
-    k = 2 / (periodo + 1)
+def ema(valores, periodo_ema):
+    k = 2 / (periodo_ema + 1)
     atual = valores[0]
     for v in valores[1:]:
         atual = v * k + atual * (1 - k)
@@ -128,7 +135,7 @@ def ema(valores, periodo):
 
 def fmt(v):
     if v >= 1000:
-        return format(int(round(v)), ",").replace(",", ".")
+        return "%.0f" % v
     if v >= 10:
         return "%.2f" % v
     if v >= 1:
@@ -249,6 +256,9 @@ def entrar(sinal):
             return
         if len(posicoes) >= MAX_POS:
             return
+        for p in posicoes.values():
+            if p["direcao"] == direcao:
+                return   # uma aposta por direcao
         if time.time() - ultima_entrada < ESPERA:
             return
         if stats["pnl_dia"] >= META_DIA:
@@ -263,10 +273,11 @@ def entrar(sinal):
         else:
             stop = preco + dist_stop
             alvo = preco - dist_alvo
+        per = "MANHA" if agora_br().hour < 13 else "TARDE"
         posicoes[nome] = {"ativo": ativo, "direcao": direcao,
                           "entrada": preco, "stop": stop,
                           "alvo": alvo, "dist_stop": dist_stop,
-                          "dist_alvo": dist_alvo,
+                          "dist_alvo": dist_alvo, "periodo": per,
                           "t": time.time(), "lucro": 0.0}
         ultima_entrada = time.time()
     pct_alvo = abs(alvo - preco) / preco * 100
@@ -282,14 +293,19 @@ def entrar(sinal):
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro\n"
     msg += seta + " " + direcao
-    msg += " Margem $%.0f %dx\n" % (MARGEM, ALAV)
+    msg += " Margem $%.0f %dx (posicao $%.0f)\n" % (
+        MARGEM, ALAV, POSICAO)
     msg += "💰 Entrada: " + fmt(preco) + "\n"
     msg += "🎯 Alvo +%.2f%%: " % pct_alvo
     msg += fmt(alvo)
-    msg += " (+$%.2f)\n" % (POSICAO * pct_alvo / 100)
+    msg += " (+$%.2f bruto / +$%.2f liquido)\n" % (
+        POSICAO * pct_alvo / 100,
+        POSICAO * pct_alvo / 100 - TAXA)
     msg += "🔴 Stop -%.2f%%: " % pct_stop
     msg += fmt(stop)
-    msg += " (-$%.2f)\n" % (POSICAO * pct_stop / 100)
+    msg += " (-$%.2f bruto / -$%.2f liquido)\n" % (
+        POSICAO * pct_stop / 100,
+        POSICAO * pct_stop / 100 + TAXA)
     msg += "🔥 " + sinal["gatilho"] + ", " + lado_vwap + "\n"
     msg += "📊 ADR: andou %.0f%%" % sinal["adr_pct"]
     msg += " | Confianca: %d/5\n" % sinal["estrelas"]
@@ -310,6 +326,7 @@ def checar():
             andou = preco - pos["entrada"]
         else:
             andou = pos["entrada"] - preco
+        # 10x: lucro sobre a posicao de $1000
         lucro = POSICAO * andou / pos["entrada"]
         teto = POSICAO * pos["dist_alvo"] / pos["entrada"]
         piso = -POSICAO * pos["dist_stop"] / pos["entrada"]
@@ -334,17 +351,23 @@ def checar():
         if motivo:
             duracao = int((time.time() - pos["t"]) / 60)
             pct = andou / pos["entrada"] * 100
+            bruto = lucro
+            lucro = lucro - TAXA   # taxa ida + volta
             pausou = False
             with trava:
                 if nome not in posicoes:
                     continue
                 stats["fechado"] += lucro
                 stats["pnl_dia"] += lucro
+                per = periodo[pos["periodo"]]
+                per["pnl"] += lucro
                 if lucro > 0:
                     stats["wins"] += 1
+                    per["w"] += 1
                     stops_seguidos = 0
                 else:
                     stats["losses"] += 1
+                    per["l"] += 1
                     stops_seguidos += 1
                     castigo_ate[nome] = time.time() + CASTIGO
                     if stops_seguidos >= 3:
@@ -359,10 +382,13 @@ def checar():
                 msg += "✅ " + motivo
             else:
                 msg += "❌ " + motivo
-            msg += " $%+.2f (%+.2f%%)\n" % (lucro, pct)
+            msg += " $%+.2f liquido (%+.2f%% no preco, 10x)\n" % (
+                lucro, pct)
+            msg += "🧾 Bruto $%+.2f - taxa $%.2f\n" % (bruto, TAXA)
             msg += "💰 Entrada: " + fmt(pos["entrada"])
             msg += " -> Saida: " + fmt(preco) + "\n"
-            msg += "⏱️ Durou %d minutos\n" % duracao
+            msg += "⏱️ Durou %d minutos | %s\n" % (
+                duracao, pos["periodo"])
             if lucro < 0:
                 msg += "🚫 " + nome + " de castigo por 30min\n"
             if pausou:
@@ -376,13 +402,14 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V4.4 LIGADO\n"
+    msg = "📈 BOT CRIPTO V4.5 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
-    msg += "💰 Banca $2000 | Margem $100 10x\n"
-    msg += "🎯 Alvo 2 pra stop 1, minimo 0.25%\n"
-    msg += "🛡️ Anti-esticado + pausa apos 3 stops\n"
-    msg += "🕙 CRIPTO 7h-21h, top 30, max 2"
+    msg += "💰 Banca $2000 | Margem $100 10x (posicao $1000)\n"
+    msg += "🎯 Alvo 2.6 pra stop 1, minimo 0.35%\n"
+    msg += "🧾 Taxa $1.20 descontada no placar\n"
+    msg += "🌅🌇 Placar manha x tarde separado\n"
+    msg += "🕙 CRIPTO 7h-21h, top 30, max 2, 1 por direcao"
     tg(msg)
     ciclo = 0
     while True:
@@ -391,6 +418,10 @@ def loop_bot():
             if hoje != dia_atual:
                 dia_atual = hoje
                 stats["pnl_dia"] = 0.0
+                for per in periodo.values():
+                    per["w"] = 0
+                    per["l"] = 0
+                    per["pnl"] = 0.0
             checar()
             ciclo += 1
             if ciclo % 2 == 0 and no_fluxo():
