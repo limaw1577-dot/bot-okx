@@ -1,4 +1,4 @@
-# BOT CRIPTO V4.5 - TAXA REAL + MANHA/TARDE
+# BOT CRIPTO V4.5 - BANCA 500 + TAXA REAL + MANHA/TARDE
 import time
 import os
 import requests
@@ -29,13 +29,13 @@ def home():
     return "BOT RODANDO"
 
 BANCA = 500.0
-MARGEM = 100.0
+MARGEM = 50.0
 ALAV = 10
-POSICAO = MARGEM * ALAV   # $1000: 10x ganho, 10x perda
-TAXA = 1.20               # ida + volta sobre $1000
+POSICAO = MARGEM * ALAV   # $500: 10x ganho, 10x perda
+TAXA = 0.60               # ida + volta sobre $500
 MAX_POS = 2
-META_DIA = 60.0
-STOP_DIA = -40.0
+META_DIA = 30.0
+STOP_DIA = -20.0
 ESPERA = 300
 CASTIGO = 1800
 ATR_STOP = 1.25
@@ -326,7 +326,7 @@ def checar():
             andou = preco - pos["entrada"]
         else:
             andou = pos["entrada"] - preco
-        # 10x: lucro sobre a posicao de $1000
+        # 10x: lucro sobre a posicao de $500
         lucro = POSICAO * andou / pos["entrada"]
         teto = POSICAO * pos["dist_alvo"] / pos["entrada"]
         piso = -POSICAO * pos["dist_stop"] / pos["entrada"]
@@ -405,9 +405,9 @@ def loop_bot():
     msg = "📈 BOT CRIPTO V4.5 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
-    msg += "💰 Banca $2000 | Margem $100 10x (posicao $1000)\n"
+    msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
     msg += "🎯 Alvo 2.6 pra stop 1, minimo 0.35%\n"
-    msg += "🧾 Taxa $1.20 descontada no placar\n"
+    msg += "🧾 Taxa $0.60 descontada no placar\n"
     msg += "🌅🌇 Placar manha x tarde separado\n"
     msg += "🕙 CRIPTO 7h-21h, top 30, max 2, 1 por direcao"
     tg(msg)
@@ -447,4 +447,4 @@ threading.Thread(target=loop_bot, daemon=True).start()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host="0.0.0.0", port=port)5tgc
