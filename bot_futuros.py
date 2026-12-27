@@ -1,4 +1,4 @@
-# BOT CRIPTO V5.3.1 - MOVEL 0.25, SEM NEUTRO, 24H, LOG SEM BUFFER
+# BOT CRIPTO V5.4 - FOLGADO, 45 ATIVOS, SEM NEUTRO, 24H
 import time
 import os
 import sys
@@ -43,10 +43,10 @@ ESPERA = 300
 CASTIGO = 1800
 ATR_STOP = 1.25
 ATR_ALVO = 2.25
-ALVO_MIN_PCT = 0.35
+ALVO_MIN_PCT = 0.54   # folgado: stop minimo 0.30%
 ESTICADO = 1.5
 PAUSA = 1800
-TEMPO_MAX = 5400
+TEMPO_MAX = 7200      # 2 horas pra andar
 MOVEL_ATIVA = 0.25
 MOVEL_DIST = 0.18
 MOVEL_PISO = 0.12
@@ -57,11 +57,22 @@ CRIPTOS = ["BTC", "ETH", "XRP", "SOL", "BNB", "DOGE",
            "ADA", "TRX", "LINK", "AVAX", "XLM", "SUI",
            "HBAR", "LTC", "BCH", "DOT", "UNI", "NEAR",
            "ICP", "ETC", "AAVE", "ATOM", "FIL", "ARB",
-           "OP", "INJ", "APT", "TON", "PEPE", "SHIB"]
+           "OP", "INJ", "APT", "TON", "PEPE", "SHIB",
+           "TAO", "RENDER", "FET", "WIF", "BONK",
+           "SEI", "STX", "IMX", "GRT", "RUNE",
+           "KAS", "JUP", "ENA", "ONDO", "LDO"]
 ESPECIAIS = {"SUI": "SUI20947-USD",
              "PEPE": "PEPE24478-USD",
              "TON": "TON11419-USD",
-             "APT": "APT21794-USD"}
+             "APT": "APT21794-USD",
+             "TAO": "TAO22974-USD",
+             "RENDER": "RENDER-USD",
+             "WIF": "WIF28752-USD",
+             "SEI": "SEI32456-USD",
+             "IMX": "IMX10603-USD",
+             "JUP": "JUP29210-USD",
+             "ENA": "ENA30171-USD",
+             "ONDO": "ONDO21159-USD"}
 ATIVOS = []
 for moeda in CRIPTOS:
     simbolo = ESPECIAIS.get(moeda, moeda + "-USD")
@@ -84,9 +95,6 @@ contexto = "NEUTRO"
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
-
-def no_fluxo():
-    return True
 
 def nome_periodo():
     h = agora_br().hour
@@ -514,11 +522,11 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.3.1 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.4 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
-    msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.35%\n"
+    msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.54% (folgado)\n"
     msg += "🛡️ Stop movel: ativa +0.25%, segue 0.18% atras\n"
     msg += "📐 Medindo maximo a favor E contra\n"
     msg += "✅ Repique so com candle de confirmacao\n"
@@ -526,7 +534,7 @@ def loop_bot():
     msg += "🧾 Taxa $0.60 descontada no placar\n"
     msg += "🧭 Contexto BTC, NEUTRO NAO OPERA\n"
     msg += "🦉🌅🌇🌙 Madrugada x manha x tarde x noite\n"
-    msg += "🕙 CRIPTO 24H, top 30, max 2"
+    msg += "🕙 CRIPTO 24H, 45 ativos, max 2"
     tg(msg)
     ciclo = 0
     while True:
