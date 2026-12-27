@@ -1,4 +1,4 @@
-# BOT CRIPTO V5.4 - FOLGADO, 45 ATIVOS, SEM NEUTRO, 24H
+# BOT CRIPTO V5.5 - FOLGADO, 45 ATIVOS, MEDINDO VOLUME E ADX
 import time
 import os
 import sys
@@ -43,10 +43,10 @@ ESPERA = 300
 CASTIGO = 1800
 ATR_STOP = 1.25
 ATR_ALVO = 2.25
-ALVO_MIN_PCT = 0.54   # folgado: stop minimo 0.30%
+ALVO_MIN_PCT = 0.54
 ESTICADO = 1.5
 PAUSA = 1800
-TEMPO_MAX = 7200      # 2 horas pra andar
+TEMPO_MAX = 7200
 MOVEL_ATIVA = 0.25
 MOVEL_DIST = 0.18
 MOVEL_PISO = 0.12
@@ -58,21 +58,17 @@ CRIPTOS = ["BTC", "ETH", "XRP", "SOL", "BNB", "DOGE",
            "HBAR", "LTC", "BCH", "DOT", "UNI", "NEAR",
            "ICP", "ETC", "AAVE", "ATOM", "FIL", "ARB",
            "OP", "INJ", "APT", "TON", "PEPE", "SHIB",
-           "TAO", "RENDER", "FET", "WIF", "BONK",
-           "SEI", "STX", "IMX", "GRT", "RUNE",
-           "KAS", "JUP", "ENA", "ONDO", "LDO"]
+           "TAO", "RENDER", "FET", "BONK", "IMX",
+           "RUNE", "KAS", "JUP", "LDO",
+           "ALGO", "VET", "XTZ", "ZEC", "WLD", "CRO"]
 ESPECIAIS = {"SUI": "SUI20947-USD",
              "PEPE": "PEPE24478-USD",
              "TON": "TON11419-USD",
              "APT": "APT21794-USD",
              "TAO": "TAO22974-USD",
              "RENDER": "RENDER-USD",
-             "WIF": "WIF28752-USD",
-             "SEI": "SEI32456-USD",
              "IMX": "IMX10603-USD",
-             "JUP": "JUP29210-USD",
-             "ENA": "ENA30171-USD",
-             "ONDO": "ONDO21159-USD"}
+             "JUP": "JUP29210-USD"}
 ATIVOS = []
 for moeda in CRIPTOS:
     simbolo = ESPECIAIS.get(moeda, moeda + "-USD")
@@ -92,6 +88,7 @@ rodizio = 0
 stops_seguidos = 0
 pausa_ate = 0
 contexto = "NEUTRO"
+adx_btc = 0.0
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
@@ -163,12 +160,61 @@ def ema(valores, periodo_ema):
         atual = v * k + atual * (1 - k)
     return atual
 
+def calcular_adx(cs, n=14):
+    if len(cs) < n * 2 + 1:
+        return 0.0
+    tr_s = 0.0
+    mais_s = 0.0
+    menos_s = 0.0
+    adx = 0.0
+    for i in range(1, len(cs)):
+        h = cs[i]["high"]
+        l = cs[i]["low"]
+        pc = cs[i-1]["close"]
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        sobe = h - cs[i-1]["high"]
+        desce = cs[i-1]["low"] - l
+        mais = sobe if (sobe > desce and sobe > 0) else 0.0
+        menos = desce if (desce > sobe and desce > 0) else 0.0
+        if i == 1:
+            tr_s, mais_s, menos_s = tr, mais, menos
+        else:
+            tr_s += (tr - tr_s) / n
+            mais_s += (mais - mais_s) / n
+            menos_s += (menos - menos_s) / n
+        if tr_s == 0:
+            continue
+        di_mais = 100 * mais_s / tr_s
+        di_menos = 100 * menos_s / tr_s
+        soma = di_mais + di_menos
+        if soma == 0:
+            continue
+        dx = 100 * abs(di_mais - di_menos) / soma
+        if adx == 0.0:
+            adx = dx
+        else:
+            adx += (dx - adx) / n
+    return adx
+
+def volume_relativo(cs):
+    if len(cs) < 22:
+        return 0.0
+    ult = cs[-2]["vol"]
+    anteriores = [c["vol"] for c in cs[-22:-2] if c["vol"] > 0]
+    if not anteriores or ult == 0:
+        return 0.0
+    media = sum(anteriores) / len(anteriores)
+    if media == 0:
+        return 0.0
+    return ult / media
+
 def ler_contexto():
-    global contexto
+    global contexto, adx_btc
     cs = candles("BTC-USD")
     if len(cs) < 30:
         print("CONTEXTO sem candles:", len(cs), flush=True)
         return
+    adx_btc = calcular_adx(cs)
     hoje = agora_br().date()
     da_sessao = []
     for c in cs:
@@ -196,7 +242,8 @@ def ler_contexto():
         contexto = "BAIXA"
     else:
         contexto = "NEUTRO"
-    print("CONTEXTO BTC:", contexto, flush=True)
+    print("CONTEXTO BTC:", contexto,
+          "ADX %.0f" % adx_btc, flush=True)
 
 def fmt(v):
     if v >= 1000:
@@ -318,11 +365,15 @@ def analisar(ativo):
     estrelas = min(estrelas, 5)
     if estrelas < 3:
         return None
-    print("SINAL", ativo["nome"], direcao, estrelas, "estrelas", flush=True)
+    vol_rel = volume_relativo(cs)
+    adx = calcular_adx(cs)
+    print("SINAL", ativo["nome"], direcao, estrelas, "estrelas",
+          "vol %.1fx" % vol_rel, "adx %.0f" % adx, flush=True)
     return {"ativo": ativo, "direcao": direcao, "preco": preco,
             "atr": atr, "gatilho": gatilho,
             "adr_pct": adr_pct, "estrelas": estrelas,
-            "pos_range": pos_range}
+            "pos_range": pos_range, "vol_rel": vol_rel,
+            "adx": adx}
 
 def entrar(sinal):
     global ultima_entrada
@@ -367,7 +418,10 @@ def entrar(sinal):
                           "periodo": nome_periodo(),
                           "t": time.time(), "lucro": 0.0,
                           "max_favor": 0.0, "max_contra": 0.0,
-                          "movel": False}
+                          "movel": False,
+                          "vol_rel": sinal["vol_rel"],
+                          "adx": sinal["adx"],
+                          "adx_btc": adx_btc}
         ultima_entrada = time.time()
     pct_alvo = abs(alvo - preco) / preco * 100
     pct_stop = abs(preco - stop) / preco * 100
@@ -398,7 +452,10 @@ def entrar(sinal):
     msg += "🛡️ Movel ativa em +%.2f%%, protege +%.2f%%\n" % (
         MOVEL_ATIVA, MOVEL_PISO)
     msg += "🔥 " + sinal["gatilho"] + ", " + lado_vwap + "\n"
-    msg += "🧭 Contexto BTC: " + contexto + "\n"
+    msg += "🧭 Contexto BTC: " + contexto
+    msg += " (ADX %.0f)\n" % adx_btc
+    msg += "📊 Volume: %.1fx | ADX ativo: %.0f\n" % (
+        sinal["vol_rel"], sinal["adx"])
     msg += "📍 Range do dia: %.0f%%" % (sinal["pos_range"] * 100)
     msg += " | ADR: andou %.0f%%" % sinal["adr_pct"]
     msg += " | Confianca: %d/5\n" % sinal["estrelas"]
@@ -505,6 +562,9 @@ def checar():
             msg += "🧾 Bruto $%+.2f - taxa $%.2f\n" % (bruto, TAXA)
             msg += "📐 Chegou a %+.2f%% a favor\n" % pos["max_favor"]
             msg += "📐 Chegou a %+.2f%% contra\n" % pos["max_contra"]
+            msg += "📊 Entrada com Volume %.1fx | ADX %.0f" % (
+                pos["vol_rel"], pos["adx"])
+            msg += " | ADX BTC %.0f\n" % pos["adx_btc"]
             msg += "💰 Entrada: " + fmt(pos["entrada"])
             msg += " -> Saida: " + fmt(preco) + "\n"
             msg += "⏱️ Durou %d minutos | %s\n" % (
@@ -522,13 +582,13 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.4 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.5 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $500 | Margem $50 10x (posicao $500)\n"
     msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.54% (folgado)\n"
     msg += "🛡️ Stop movel: ativa +0.25%, segue 0.18% atras\n"
-    msg += "📐 Medindo maximo a favor E contra\n"
+    msg += "📐 Medindo max favor/contra, volume e ADX\n"
     msg += "✅ Repique so com candle de confirmacao\n"
     msg += "📍 Nao compra topo, nao vende fundo do range\n"
     msg += "🧾 Taxa $0.60 descontada no placar\n"
@@ -565,7 +625,7 @@ def loop_bot():
                 for sinal in sinais:
                     entrar(sinal)
                 print("ciclo", agora_br().strftime("%H:%M"),
-                      contexto, flush=True)
+                      contexto, "ADX %.0f" % adx_btc, flush=True)
         except Exception as e:
             print("Erro geral:", e, flush=True)
         time.sleep(30)
