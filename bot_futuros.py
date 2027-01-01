@@ -1,4 +1,5 @@
-# BOT CRIPTO V5.4 - BANCA $50, MARGEM $10, SEM META, STOP DIA -$4, 24H
+# BOT CRIPTO V5.5 - BANCA $50, MARGEM $10, SEM META, STOP DIA -$4, 24H
+# V5.5: contexto BTC 15m, so opera tendencia forte (30m confirma)
 # V5.4: zero a zero = empate, nao conta como stop
 import time
 import os
@@ -47,6 +48,9 @@ TEMPO_MAX = 5400
 MOVEL_ATIVA = 0.25        # ativa com +0.25% a favor
 MOVEL_DIST = 0.18         # segue 0.18% atras do maximo
 MOVEL_PISO = 0.12         # minimo garantido, cobre a taxa
+# --- V5.5: filtro de tendencia forte no BTC 15m ---
+SEP_MIN = 0.06    # separacao minima EMA9 x EMA21 no 15m (%)
+INCL_MIN = 0.04   # inclinacao minima da EMA9 em 4 velas 15m (%)
 LINHA = "━━━━━━━━━━━━━━"
 HEAD = {"User-Agent": "Mozilla/5.0"}
 
@@ -78,7 +82,8 @@ dia_atual = ""
 rodizio = 0
 stops_seguidos = 0
 pausa_ate = 0
-contexto = "NEUTRO"   # contexto do mercado pelo BTC
+contexto = "NEUTRO"   # contexto do mercado pelo BTC 15m
+contexto_forca = ""   # texto com separacao e inclinacao
 
 def agora_br():
     return datetime.utcnow() - timedelta(hours=3)
@@ -153,38 +158,64 @@ def ema(valores, periodo_ema):
         atual = v * k + atual * (1 - k)
     return atual
 
-def ler_contexto():
-    global contexto
-    cs = candles("BTC-USD")
-    if len(cs) < 30:
-        return
-    hoje = agora_br().date()
-    da_sessao = []
+def ema_serie(valores, periodo_ema):
+    k = 2 / (periodo_ema + 1)
+    serie = [valores[0]]
+    for v in valores[1:]:
+        serie.append(v * k + serie[-1] * (1 - k))
+    return serie
+
+def agregar(cs, segundos):
+    # junta candles de 5m em candles maiores (900=15m, 1800=30m)
+    baldes = {}
+    ordem = []
     for c in cs:
-        momento = datetime.utcfromtimestamp(c["t"])
-        momento = momento - timedelta(hours=3)
-        if momento.date() == hoje:
-            da_sessao.append(c)
-    if len(da_sessao) < 7:
+        chave = c["t"] // segundos
+        if chave not in baldes:
+            baldes[chave] = {"t": chave * segundos,
+                             "open": c["open"], "high": c["high"],
+                             "low": c["low"], "close": c["close"],
+                             "vol": c["vol"]}
+            ordem.append(chave)
+        else:
+            b = baldes[chave]
+            b["high"] = max(b["high"], c["high"])
+            b["low"] = min(b["low"], c["low"])
+            b["close"] = c["close"]
+            b["vol"] += c["vol"]
+    return [baldes[chave] for chave in ordem]
+
+def ler_contexto():
+    # V5.5: tendencia forte no BTC 15m, 30m nao pode estar contra
+    global contexto, contexto_forca
+    cs = candles("BTC-USD")
+    if len(cs) < 200:
         return
-    preco = da_sessao[-1]["close"]
-    soma_pv = 0
-    soma_v = 0
-    for c in da_sessao:
-        tipico = (c["high"] + c["low"] + c["close"]) / 3
-        soma_pv += tipico * max(c["vol"], 1)
-        soma_v += max(c["vol"], 1)
-    vwap = soma_pv / soma_v
-    fech = [c["close"] for c in cs[-60:]]
-    ema9 = ema(fech, 9)
-    ema21 = ema(fech, 21)
-    if preco > vwap and ema9 > ema21:
+    c15 = agregar(cs, 900)
+    c30 = agregar(cs, 1800)
+    if len(c15) < 40 or len(c30) < 25:
+        return
+    preco = c15[-1]["close"]
+    fech15 = [c["close"] for c in c15]
+    serie9 = ema_serie(fech15, 9)
+    ema9 = serie9[-1]
+    ema21 = ema(fech15, 21)
+    # separacao entre as medias e inclinacao da EMA9 (4 velas = 1h)
+    sep = (ema9 - ema21) / preco * 100
+    incl = (serie9[-1] - serie9[-5]) / preco * 100
+    fech30 = [c["close"] for c in c30]
+    ema9_30 = ema(fech30, 9)
+    ema21_30 = ema(fech30, 21)
+    if (ema9 > ema21 and sep >= SEP_MIN and incl >= INCL_MIN
+            and preco > ema9 and ema9_30 >= ema21_30):
         contexto = "ALTA"
-    elif preco < vwap and ema9 < ema21:
+    elif (ema9 < ema21 and sep <= -SEP_MIN and incl <= -INCL_MIN
+            and preco < ema9 and ema9_30 <= ema21_30):
         contexto = "BAIXA"
     else:
-        contexto = "NEUTRO"
-    print("CONTEXTO BTC:", contexto)
+        contexto = "NEUTRO"   # sem tendencia forte, nao opera
+    contexto_forca = "sep %+.2f%%, incl %+.2f%%" % (sep, incl)
+    print("CONTEXTO BTC 15m:", contexto, contexto_forca)
 
 def fmt(v):
     if v >= 1000:
@@ -204,7 +235,7 @@ def analisar(ativo):
         return None
     if time.time() < castigo_ate.get(ativo["nome"], 0):
         return None
-    # NEUTRO nao opera
+    # NEUTRO nao opera (sem tendencia forte no 15m)
     if contexto == "NEUTRO":
         return None
     cs = candles(ativo["simbolo"])
@@ -391,7 +422,8 @@ def entrar(sinal):
     msg += "🛡️ Movel ativa em +%.2f%%, protege +%.2f%%\n" % (
         MOVEL_ATIVA, MOVEL_PISO)
     msg += "🔥 " + sinal["gatilho"] + ", " + lado_vwap + "\n"
-    msg += "🧭 Contexto BTC: " + contexto + "\n"
+    msg += "🧭 Contexto BTC 15m: " + contexto
+    msg += " (" + contexto_forca + ")\n"
     msg += "📍 Range do dia: %.0f%%" % (sinal["pos_range"] * 100)
     msg += " | ADR: andou %.0f%%" % sinal["adr_pct"]
     msg += " | Confianca: %d/5\n" % sinal["estrelas"]
@@ -521,7 +553,7 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.4 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.5 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $50 | Margem $10 10x (posicao $100)\n"
@@ -533,7 +565,9 @@ def loop_bot():
     msg += "📍 Nao compra topo, nao vende fundo do range\n"
     msg += "🧾 Taxa $0.12 descontada no placar\n"
     msg += "⛔ Sem meta do dia, so stop de -$4\n"
-    msg += "🧭 Contexto BTC, NEUTRO NAO OPERA\n"
+    msg += "🧭 V5.5: Contexto BTC 15m, SO TENDENCIA FORTE\n"
+    msg += "💪 Medias separadas + inclinadas, 30m confirma\n"
+    msg += "😴 Sem tendencia forte = NEUTRO, nao opera\n"
     msg += "🦉🌅🌇🌙 Madrugada x manha x tarde x noite\n"
     msg += "🕙 CRIPTO 24H, top 30, max 2"
     tg(msg)
