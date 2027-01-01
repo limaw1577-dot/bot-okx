@@ -1,4 +1,5 @@
-# BOT CRIPTO V5.3 - BANCA $50, MARGEM $10, SEM META, STOP DIA -$4, 24H
+# BOT CRIPTO V5.4 - BANCA $50, MARGEM $10, SEM META, STOP DIA -$4, 24H
+# V5.4: zero a zero = empate, nao conta como stop
 import time
 import os
 import requests
@@ -66,7 +67,8 @@ for moeda in CRIPTOS:
 posicoes = {}
 castigo_ate = {}
 trava = threading.Lock()
-stats = {"wins": 0, "losses": 0, "fechado": 0.0, "pnl_dia": 0.0}
+stats = {"wins": 0, "losses": 0, "empates": 0,
+         "fechado": 0.0, "pnl_dia": 0.0}
 periodo = {"MADRUGADA": {"w": 0, "l": 0, "pnl": 0.0},
            "MANHA": {"w": 0, "l": 0, "pnl": 0.0},
            "TARDE": {"w": 0, "l": 0, "pnl": 0.0},
@@ -106,8 +108,8 @@ def rodape():
         acerto = "--"
     txt = "📦 Posicoes: %d/%d\n" % (len(posicoes), MAX_POS)
     txt += "💰 Capital livre: $%.1f\n" % livre()
-    txt += "⚽ %dW x %dL | Acerto %s" % (
-        stats["wins"], stats["losses"], acerto)
+    txt += "⚽ %dW x %dL x %dE | Acerto %s" % (
+        stats["wins"], stats["losses"], stats["empates"], acerto)
     txt += " | Dia $%+.1f\n" % stats["pnl_dia"]
     md = periodo["MADRUGADA"]
     m = periodo["MANHA"]
@@ -472,11 +474,11 @@ def checar():
                 stats["pnl_dia"] += lucro
                 per = periodo[pos["periodo"]]
                 per["pnl"] += lucro
-                if lucro > 0:
+                if lucro > 0.01:
                     stats["wins"] += 1
                     per["w"] += 1
                     stops_seguidos = 0
-                else:
+                elif lucro < -0.01:
                     stats["losses"] += 1
                     per["l"] += 1
                     stops_seguidos += 1
@@ -485,14 +487,20 @@ def checar():
                         pausa_ate = time.time() + PAUSA
                         stops_seguidos = 0
                         pausou = True
+                else:
+                    # zero a zero: empate, nao e stop
+                    stats["empates"] += 1
+                    stops_seguidos = 0
                 del posicoes[nome]
             msg = "🏁 FECHOU - " + nome + "\n"
             msg += LINHA + "\n"
             msg += "🧪 Teste, sem dinheiro\n"
-            if lucro >= 0:
+            if lucro > 0.01:
                 msg += "✅ " + motivo
-            else:
+            elif lucro < -0.01:
                 msg += "❌ " + motivo
+            else:
+                msg += "➖ " + motivo + " (zero a zero)"
             msg += " $%+.2f liquido (%+.2f%% no preco, 10x)\n" % (
                 lucro, pct)
             msg += "🧾 Bruto $%+.2f - taxa $%.2f\n" % (bruto, TAXA)
@@ -502,7 +510,7 @@ def checar():
             msg += " -> Saida: " + fmt(preco) + "\n"
             msg += "⏱️ Durou %d minutos | %s\n" % (
                 duracao, pos["periodo"])
-            if lucro < 0:
+            if lucro < -0.01:
                 msg += "🚫 " + nome + " de castigo por 30min\n"
             if pausou:
                 msg += "😴 3 stops seguidos, pausa de 30min\n"
@@ -513,12 +521,13 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.3 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.4 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $50 | Margem $10 10x (posicao $100)\n"
     msg += "🎯 Alvo 1.8 pra stop 1, minimo 0.35%\n"
     msg += "🛡️ Stop movel: ativa +0.25%, segue 0.18% atras\n"
+    msg += "➖ Zero a zero = empate, nao conta como stop\n"
     msg += "📐 Medindo maximo a favor E contra\n"
     msg += "✅ Repique so com candle de confirmacao\n"
     msg += "📍 Nao compra topo, nao vende fundo do range\n"
