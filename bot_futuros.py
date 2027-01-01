@@ -1,5 +1,6 @@
-# BOT CRIPTO V5.5 - BANCA $50, MARGEM $10, SEM META, STOP DIA -$4, 24H
+# BOT CRIPTO V5.5.1 - BANCA $50, MARGEM $10, SEM META, STOP DIA -$4, 24H
 # V5.5: contexto BTC 15m, so opera tendencia forte (30m confirma)
+# V5.5.1: prints com flush pra aparecer no log do Render
 # V5.4: zero a zero = empate, nao conta como stop
 import time
 import os
@@ -12,7 +13,7 @@ TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 def tg(msg):
-    print(msg)
+    print(msg, flush=True)
     if not TOKEN or not CHAT:
         return
     try:
@@ -22,7 +23,7 @@ def tg(msg):
         dados["disable_web_page_preview"] = True
         requests.post(url, json=dados, timeout=10)
     except Exception as e:
-        print("Erro Telegram:", e)
+        print("Erro Telegram:", e, flush=True)
 
 app = Flask(__name__)
 
@@ -133,7 +134,7 @@ def candles(simbolo):
     try:
         r = requests.get(url, headers=HEAD, timeout=15)
         if r.status_code != 200:
-            print(simbolo, "http", r.status_code)
+            print(simbolo, "http", r.status_code, flush=True)
             return []
         res = r.json()["chart"]["result"][0]
         tempos = res["timestamp"]
@@ -148,7 +149,7 @@ def candles(simbolo):
                           "vol": q["volume"][i] or 0})
         return lista
     except Exception as e:
-        print("Erro candles", simbolo, e)
+        print("Erro candles", simbolo, e, flush=True)
         return []
 
 def ema(valores, periodo_ema):
@@ -189,11 +190,14 @@ def ler_contexto():
     # V5.5: tendencia forte no BTC 15m, 30m nao pode estar contra
     global contexto, contexto_forca
     cs = candles("BTC-USD")
-    if len(cs) < 200:
+    if len(cs) < 120:
+        print("CONTEXTO: poucos candles", len(cs), flush=True)
         return
     c15 = agregar(cs, 900)
     c30 = agregar(cs, 1800)
     if len(c15) < 40 or len(c30) < 25:
+        print("CONTEXTO: poucos candles 15m/30m",
+              len(c15), len(c30), flush=True)
         return
     preco = c15[-1]["close"]
     fech15 = [c["close"] for c in c15]
@@ -215,7 +219,7 @@ def ler_contexto():
     else:
         contexto = "NEUTRO"   # sem tendencia forte, nao opera
     contexto_forca = "sep %+.2f%%, incl %+.2f%%" % (sep, incl)
-    print("CONTEXTO BTC 15m:", contexto, contexto_forca)
+    print("CONTEXTO BTC 15m:", contexto, contexto_forca, flush=True)
 
 def fmt(v):
     if v >= 1000:
@@ -317,10 +321,12 @@ def analisar(ativo):
         return None
     # filtro de contexto: so a favor do BTC, neutro fora
     if contexto == "ALTA" and direcao == "VENDA":
-        print("BARRADO pelo contexto", ativo["nome"], direcao)
+        print("BARRADO pelo contexto", ativo["nome"],
+              direcao, flush=True)
         return None
     if contexto == "BAIXA" and direcao == "COMPRA":
-        print("BARRADO pelo contexto", ativo["nome"], direcao)
+        print("BARRADO pelo contexto", ativo["nome"],
+              direcao, flush=True)
         return None
     # filtro de localizacao: nao compra topo, nao vende fundo
     if max_dia > min_dia:
@@ -328,10 +334,12 @@ def analisar(ativo):
     else:
         pos_range = 0.5
     if direcao == "COMPRA" and pos_range > 0.75:
-        print("BARRADO no topo", ativo["nome"], round(pos_range, 2))
+        print("BARRADO no topo", ativo["nome"],
+              round(pos_range, 2), flush=True)
         return None
     if direcao == "VENDA" and pos_range < 0.25:
-        print("BARRADO no fundo", ativo["nome"], round(pos_range, 2))
+        print("BARRADO no fundo", ativo["nome"],
+              round(pos_range, 2), flush=True)
         return None
     estrelas = 2
     if adr_pct < 70:
@@ -341,7 +349,8 @@ def analisar(ativo):
     estrelas = min(estrelas, 5)
     if estrelas < 3:
         return None
-    print("SINAL", ativo["nome"], direcao, estrelas, "estrelas")
+    print("SINAL", ativo["nome"], direcao,
+          estrelas, "estrelas", flush=True)
     return {"ativo": ativo, "direcao": direcao, "preco": preco,
             "atr": atr, "gatilho": gatilho,
             "adr_pct": adr_pct, "estrelas": estrelas,
@@ -553,7 +562,7 @@ def checar():
 
 def loop_bot():
     global dia_atual, rodizio
-    msg = "📈 BOT CRIPTO V5.5 LIGADO\n"
+    msg = "📈 BOT CRIPTO V5.5.1 LIGADO\n"
     msg += LINHA + "\n"
     msg += "🧪 Teste, sem dinheiro, so grafico\n"
     msg += "💰 Banca $50 | Margem $10 10x (posicao $100)\n"
@@ -599,9 +608,10 @@ def loop_bot():
                                            x["adr_pct"]))
                 for sinal in sinais:
                     entrar(sinal)
-                print("ciclo", agora_br().strftime("%H:%M"))
+                print("ciclo", agora_br().strftime("%H:%M"),
+                      flush=True)
         except Exception as e:
-            print("Erro geral:", e)
+            print("Erro geral:", e, flush=True)
         time.sleep(30)
 
 threading.Thread(target=loop_bot, daemon=True).start()
